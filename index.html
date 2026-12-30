@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Horizont</title>
+<style>
+:root{color-scheme:light;--ink:#14263a;--paper:#fdfefe;--pass:#a3261c;--ort:#14263a;--act:#0f5c8c}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:#cfe3f1;color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;outline:none}
+button,input,select{font:inherit;color:inherit}
+button{min-height:44px;border:0;border-radius:10px;background:var(--paper);padding:8px 14px;cursor:pointer}
+button:focus-visible,input:focus-visible,select:focus-visible,canvas:focus-visible{outline:3px solid #e08a00;outline-offset:-3px}
+[hidden]{display:none!important}
+#bar{position:fixed;left:0;right:0;bottom:0;padding:8px 10px calc(8px + env(safe-area-inset-bottom));display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
+#bar button{box-shadow:0 1px 4px #14263a44}
+#bar button[aria-pressed=false]{background:#dde6ec;color:#4c5c6b;text-decoration:line-through}
+#bPass{color:var(--pass)}
+#bSens.on{background:var(--act);color:#fff}
+#msg{position:fixed;left:10px;right:10px;bottom:calc(66px + env(safe-area-inset-bottom));margin:auto;max-width:460px;background:var(--paper);border-radius:10px;padding:10px 14px;box-shadow:0 1px 6px #14263a55}
+#msg progress{width:100%;accent-color:var(--act)}
+#msg button{background:#dde6ec;margin-top:6px}
+#start{position:fixed;inset:0;overflow:auto;background:#cfe3f1;padding:calc(24px + env(safe-area-inset-top)) 18px 32px}
+#start>div{max-width:440px;margin:auto}
+h1{font-size:34px;line-height:1.1;margin:0 0 8px}
+p{margin:0 0 16px}
+label{display:block;font-weight:600;margin:16px 0 4px}
+input,select{width:100%;min-height:46px;font-size:16px;border:1px solid #6d8294;border-radius:10px;background:var(--paper);padding:8px 12px}
+.main{width:100%;background:var(--act);color:#fff;font-weight:600;margin-top:10px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+small{display:block;font-size:13px;margin-top:18px}
+#err{color:var(--pass);font-weight:600;margin-top:10px}
+#cred{position:fixed;top:calc(4px + env(safe-area-inset-top));right:8px;font-size:11px;background:#fdfefecc;border-radius:5px;padding:1px 6px}
+a{color:var(--act)}
+</style>
+</head>
+<body>
+<canvas id="cv" tabindex="0" aria-label="Panorama. Mit den Pfeiltasten drehen, mit Plus und Minus zoomen."></canvas>
+<div id="cred"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap-Mitwirkende</a> · Höhen: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener">Terrain Tiles</a></div>
+<div id="msg" role="status" hidden></div>
+<div id="bar" hidden>
+  <button id="bSens">Kompass starten</button>
+  <button id="bPeak" aria-pressed="true">Gipfel</button>
+  <button id="bPass" aria-pressed="true">Pässe</button>
+  <button id="bOrt" aria-pressed="true">Orte</button>
+  <button id="bPos">Standort</button>
+</div>
+<div id="start"><div>
+  <h1>Horizont</h1>
+  <p>Zeigt, welche Gipfel, Pässe und Ortschaften von einem Standort aus zu sehen sind.</p>
+  <button class="main" id="bGps">Meinen Standort verwenden</button>
+  <form id="f">
+    <label for="iPos">Oder Koordinaten (Breite, Länge)</label>
+    <input id="iPos" autocomplete="off" placeholder="47.4211, 10.9853">
+    <label for="iEx">Beispielstandort</label>
+    <select id="iEx">
+      <option value="">Bitte wählen</option>
+      <option value="47.4211, 10.9853">Zugspitze</option>
+      <option value="47.8739, 8.0045">Feldberg (Schwarzwald)</option>
+      <option value="47.3495, 8.4910">Uetliberg bei Zürich</option>
+      <option value="48.1698, 11.5518">Olympiaberg, München</option>
+    </select>
+    <div class="two">
+      <div><label for="iR">Sichtweite</label><select id="iR"><option value="50">50 km</option><option value="100" selected>100 km</option><option value="150">150 km</option></select></div>
+      <div><label for="iH">Augenhöhe (m)</label><input id="iH" type="number" min="1" max="300" value="3"></div>
+    </div>
+    <button class="main">Panorama berechnen</button>
+  </form>
+  <div id="err" role="alert"></div>
+  <small>Beim ersten Aufruf eines Standorts werden mehrere Megabyte Höhendaten geladen und auf dem Gerät gespeichert. Der ungefähre Standort wird dabei an die Kartendienste übermittelt. Bitte nicht als alleinige Orientierungshilfe im Gelände verwenden.</small>
+</div></div>
+<script>
+'use strict';
+// ---------- Grundlagen ----------
+const $=i=>document.getElementById(i),RAD=Math.PI/180,RE=6371000,KREF=0.87; // KREF: Lichtbrechung
+const mod=(a,n)=>((a%n)+n)%n, wrap=a=>mod(a+180,360)-180, clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
+const tick=()=>new Promise(r=>setTimeout(r));
+const store={get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}};
+let S=null;          // Standort {lat,lon,eye,R}
+let job=0;           // laufende Berechnung
+let pois=[],labels=[];
+const view={az:180,pitch:2,roll:0,fov:55};
+const show={peak:true,pass:true,ort:true};
+let picked=null;
+
+// ---------- Zwischenspeicher (IndexedDB) ----------
+const dbp=new Promise(res=>{try{const q=indexedDB.open('horizont',1);q.onupgradeneeded=()=>q.result.createObjectStore('c');q.onsuccess=()=>res(q.result);q.onerror=()=>res(null)}catch{res(null)}});
+async function cget(k){const d=await dbp;if(!d)return;return new Promise(r=>{const q=d.transaction('c').objectStore('c').get(k);q.onsuccess=()=>r(q.result);q.onerror=()=>r()})}
+async function cput(k,v){const d=await dbp;if(!d)return;try{d.transaction('c','readwrite').objectStore('c').put(v,k)}catch{}}
+
+// ---------- Höhendaten ----------
+const TILE_URL=(z,x,y)=>`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`;
+const LEVELS=[[12,8e3],[11,25e3],[10,100e3],[9,1e9]]; // Zoomstufe bis Entfernung
+const tiles=new Map(),tkey=(z,x,y)=>z*1e9+x*4e4+y;
+const mx=lon=>(lon+180)/360, my=lat=>{const s=Math.sin(lat*RAD);return .5-Math.log((1+s)/(1-s))/(4*Math.PI)};
+const dcv=document.createElement('canvas');dcv.width=dcv.height=256;const dcx=dcv.getContext('2d',{willReadFrequently:true});
+async function loadTile(z,x,y){
+  const k=tkey(z,x,y);if(tiles.has(k))return true;
+  const ck=`t/${z}/${x}/${y}`;let buf=await cget(ck);
+  if(!buf){
+    for(let i=0;i<2&&!buf;i++){try{const r=await fetch(TILE_URL(z,x,y));if(r.ok)buf=await r.arrayBuffer()}catch{}}
+    if(!buf)return false;cput(ck,buf);
+  }
+  const bmp=await createImageBitmap(new Blob([buf],{type:'image/png'}),{colorSpaceConversion:'none',premultiplyAlpha:'none'});
+  dcx.drawImage(bmp,0,0);const p=dcx.getImageData(0,0,256,256).data,h=new Float32Array(65536);
+  for(let i=0,j=0;i<65536;i++,j+=4)h[i]=p[j]*256+p[j+1]+p[j+2]/256-32768;
+  tiles.set(k,h);return true;
+}
+function tilesFor(s){
+  const out=[];let r0=0;
+  for(const [z,rm] of LEVELS){
+    const r1=Math.min(rm,s.R),n=2**z,size=40075016*Math.cos(s.lat*RAD)/n,cx=mx(s.lon)*n,cy=my(s.lat)*n,m=Math.ceil(r1/size)+1;
+    for(let y=Math.floor(cy)-m;y<=cy+m;y++)for(let x=Math.floor(cx)-m;x<=cx+m;x++){
+      const dx=Math.max(x-cx,0,cx-x-1)*size,dy=Math.max(y-cy,0,cy-y-1)*size;
+      const fx=Math.max(Math.abs(x-cx),Math.abs(x+1-cx))*size,fy=Math.max(Math.abs(y-cy),Math.abs(y+1-cy))*size;
+      if(Math.hypot(dx,dy)<=r1*1.03&&Math.hypot(fx,fy)>=r0*.97)out.push([z,mod(x,n),y]);
+    }
+    r0=r1;if(r1>=s.R)break;
+  }
+  return out;
+}
+const last={};
+function hAt(z,u,v){ // bilinear, u/v in Mercator 0..1
+  const n=2**z,X=u*n,Y=v*n,x=Math.floor(X),y=Math.floor(Y),k=tkey(z,x,y);
+  let c=last[z];if(!c||c.k!==k)c=last[z]={k,h:tiles.get(k)};
+  const h=c.h;if(!h)return NaN;
+  const px=clamp((X-x)*256-.5,0,254.999),py=clamp((Y-y)*256-.5,0,254.999),i=px|0,j=py|0,fx=px-i,fy=py-j,o=j*256+i;
+  return (h[o]*(1-fx)+h[o+1]*fx)*(1-fy)+(h[o+256]*(1-fx)+h[o+257]*fx)*fy;
+}
+function height(u,v,d){
+  let i=0;while(d>LEVELS[i][1])i++;
+  let h=hAt(LEVELS[i][0],u,v);
+  for(let j=i+1;h!==h&&j<LEVELS.length;j++)h=hAt(LEVELS[j][0],u,v);
+  for(let j=i-1;h!==h&&j>=0;j--)h=hAt(LEVELS[j][0],u,v);
+  return h;
+}
+// ---------- Geometrie ----------
+const elevAngle=(h,d,eye)=>Math.atan2(h-eye-KREF*d*d/(2*RE),d)/RAD;
+function ray(s,az){ // liefert Funktion d -> Höhe
+  const c=Math.cos(az*RAD),q=Math.sin(az*RAD),t=Math.tan(s.lat*RAD);
+  return d=>{const a=d/RE,lat=s.lat+(a*c-a*a*q*q*t/2)/RAD,lon=s.lon+a*q/Math.cos(lat*RAD)/RAD;return height(mod(mx(lon),1),my(lat),d)};
+}
+function distAz(s,lat,lon){
+  const a=s.lat*RAD,b=lat*RAD,l=(lon-s.lon)*RAD,h=Math.sin((b-a)/2)**2+Math.cos(a)*Math.cos(b)*Math.sin(l/2)**2;
+  return [2*RE*Math.asin(Math.sqrt(h)),mod(Math.atan2(Math.sin(l)*Math.cos(b),Math.cos(a)*Math.sin(b)-Math.sin(a)*Math.cos(b)*Math.cos(l))/RAD,360)];
+}
+function steps(R){const a=[];for(let d=40;d<=R;d+=clamp(d*.008,25,150))a.push(d);return a}
+
+// ---------- Panorama zeichnen (360° als Bild) ----------
+const RES=.06,NAZ=6000,TOP=40,BOT=-50,NP=Math.round((TOP-BOT)/RES),CH=8,CW=NAZ/CH;
+const chunks=[...Array(CH)].map(()=>{const c=document.createElement('canvas');c.width=CW;c.height=NP;return c});
+let ready=0;const hor=new Float32Array(NAZ);
+async function render(s,my_){
+  ready=0;const ds=steps(s.R),n=ds.length;let prev=new Float32Array(n),cur=new Float32Array(n);
+  const haze=ds.map(d=>1-Math.exp(-d/42e3));
+  const f0=ray(s,360-RES);for(let k=0;k<n;k++)prev[k]=f0(ds[k]);
+  for(let c=0;c<CH;c++){
+    const ctx=chunks[c].getContext('2d'),img=ctx.createImageData(CW,NP),px=img.data;
+    for(let i=0;i<CW;i++){
+      const ia=c*CW+i,f=ray(s,ia*RES);let yTop=NP,mA=-90,hid=0,hidD=0,ph=s.eye-s.above;
+      for(let k=0;k<n;k++){
+        const d=ds[k],h=cur[k]=f(d);if(h!==h){continue}
+        const a=elevAngle(h,d,s.eye);
+        if(a<=mA){if(!hid){hid=1;hidD=d}ph=h;continue}
+        const y=Math.max(0,Math.ceil((TOP-a)/RES));
+        if(y<yTop){
+          const st=k?d-ds[k-1]:40,al=(h-ph)/st,cr=(h-prev[k])/Math.max(d*RES*RAD,30);
+          // Licht von links oben
+          const sh=clamp(.74+.42*(cr===cr?cr:0)/Math.hypot(1,cr||0,al)-.16*Math.min(1,Math.abs(al)),.38,1.12);
+          const rock=clamp((h-1500)/700,0,1),snow=clamp((h-2700)/350,0,1);
+          let r=112+(150-112)*rock,g=146+(146-146)*rock,b=84+(138-84)*rock;
+          r+=(246-r)*snow;g+=(249-g)*snow;b+=(252-b)*snow;
+          const z=haze[k];r=r*sh*(1-z)+176*z;g=g*sh*(1-z)+203*z;b=b*sh*(1-z)+224*z;
+          for(let yy=y;yy<yTop;yy++){const o=(yy*CW+i)*4;px[o]=r;px[o+1]=g;px[o+2]=b;px[o+3]=255}
+          if(hid&&yTop<NP&&d-hidD>Math.max(300,hidD*.12)){ // Kante vor verdecktem Bereich
+            const w=clamp(1.1-hidD/9e4,.3,.9);
+            for(let e=0;e<2;e++){const yy=yTop+e;if(yy<NP){const o=(yy*CW+i)*4;px[o]+=(34-px[o])*w;px[o+1]+=(56-px[o+1])*w;px[o+2]+=(78-px[o+2])*w}}
+          }
+          yTop=y;
+        }
+        hid=0;mA=a;ph=h;
+      }
+      if(yTop<NP)for(let e=0;e<2;e++){const yy=yTop+e;if(yy<NP){const o=(yy*CW+i)*4;px[o]=52;px[o+1]=78;px[o+2]=104}}
+      hor[ia]=mA;[prev,cur]=[cur,prev];
+      if(i%60===59){status(`Panorama wird berechnet`,(c*CW+i)/NAZ);await tick();if(job!==my_)return false}
+    }
+    ctx.putImageData(img,0,0);ready=c+1;dirty=true;
+  }
+  return true;
+}
+
+// ---------- Namen aus OpenStreetMap ----------
+const OVERPASS=['https://overpass-api.de/api/interpreter','https://overpass.private.coffee/api/interpreter'];
+async function loadNames(s){
+  // Mittelpunkt gerundet: benachbarte Standorte nutzen denselben Zwischenspeicher
+  const la=Math.round(s.lat*20)/20,lo=Math.round(s.lon*20)/20,k=`p2/${la}/${lo}/${s.R}`;
+  let e=await cget(k);if(e)return e;
+  const A=r=>`(around:${Math.round(Math.min(r,s.R)+4500)},${la},${lo})`;
+  const q=`[out:json][timeout:90];(
+node[natural~"^(peak|volcano)$"][name]${A(35e3)};
+node[natural~"^(peak|volcano)$"][name][ele]${A(1e9)};
+node[mountain_pass=yes][name]${A(6e4)};
+node[natural=saddle][name]${A(6e4)};
+node[place~"^(city|town)$"][name]${A(1e9)};
+node[place=village][name]${A(3e4)};
+node[place=hamlet][name]${A(8e3)};
+);out body qt;`;
+  let why='';
+  for(const u of OVERPASS){
+    try{
+      const ac=new AbortController(),t=setTimeout(()=>ac.abort(),1e5);
+      const r=await fetch(u,{method:'POST',body:new URLSearchParams({data:q}),signal:ac.signal});
+      if(!r.ok){clearTimeout(t);why='HTTP '+r.status;continue}
+      const j=await r.json();clearTimeout(t);
+      if(j.remark&&/error|timed? ?out/i.test(j.remark)){why='Zeitüberschreitung';continue}
+      e=j.elements.map(n=>{const t=n.tags;return{lat:n.lat,lon:n.lon,name:t['name:de']||t.name,ele:parseFloat(String(t.ele||'').replace(',','.'))||0,
+        kind:t.place?'ort':(t.mountain_pass==='yes'||t.natural==='saddle')?'pass':'peak',place:t.place||'',pop:parseInt(t.population)||0,wiki:!!(t.wikipedia||t.wikidata)}});
+      cput(k,e);return e;
+    }catch(x){why=x.name==='AbortError'?'Zeitüberschreitung':'keine Verbindung'}
+  }
+  throw Error(why);
+}
+async function visible(s,list,my_){
+  const ds=steps(s.R),out=[];let t=performance.now();
+  for(let i=0;i<list.length;i++){
+    if(performance.now()-t>40){status('Sichtbarkeit wird geprüft',i/list.length);await tick();if(job!==my_)return null;t=performance.now()}
+    const p=list[i],[d,az]=distAz(s,p.lat,p.lon);if(d>s.R||d<60)continue;
+    // Geländehöhe am Ziel; bei Gipfeln das Maximum der Umgebung, da OSM-Punkt und Höhenraster leicht abweichen
+    const u=mx(p.lon),v=my(p.lat);let h=height(u,v,d);if(h!==h)continue;
+    if(p.kind==='peak'){const r=(d>25e3?120:60)/(40075016*Math.cos(p.lat*RAD));for(const [a,b] of [[1,0],[-1,0],[0,1],[0,-1],[.7,.7],[-.7,.7],[.7,-.7],[-.7,-.7]]){const q=height(u+a*r,v+b*r,d);if(q>h)h=q}}
+    const drawn=elevAngle(h,d,s.eye);
+    let top=h+(p.kind==='ort'?10:p.kind==='pass'?4:0);if(p.kind==='peak'&&p.ele>h&&p.ele-h<200)top=p.ele;
+    const a=elevAngle(top,d,s.eye)+.04,lim=d-Math.max(p.kind==='ort'?90:140,d*.012);
+    if(a<hor[Math.round(az/RES)%NAZ]-60)continue;
+    const f=ray(s,az);let ok=true;
+    for(let k=0;k<ds.length&&ds[k]<lim;k++){if(elevAngle(f(ds[k]),ds[k],s.eye)>a){ok=false;break}}
+    if(!ok)continue;
+    let H=-90;for(let j=-3;j<=3;j++)H=Math.max(H,hor[mod(Math.round(az/RES)+j,NAZ)]);
+    const sky=drawn>H-.12,e=p.ele||Math.round(h);
+    let sc;
+    if(p.kind==='peak')sc=(sky?2:0)+(e-s.eye)/900+(p.wiki?.7:0)-d/4e4+Math.max(0,drawn)*.12;
+    else if(p.kind==='pass')sc=2.2+(sky?1:0)+(p.wiki?.5:0)-d/2e4;
+    else sc=({city:6,town:4,village:2,hamlet:0})[p.place]+Math.log10(p.pop+10)/2-d/3e4;
+    out.push({...p,d,az,ang:drawn,e,sc});
+  }
+  out.sort((a,b)=>b.sc-a.sc);
+  const seen=[];return out.filter(p=>{if(seen.some(q=>q.name===p.name&&q.kind===p.kind&&Math.abs(q.d-p.d)<600&&Math.abs(wrap(q.az-p.az))*RAD*p.d<600))return false;seen.push(p);return true});
+}
+
+// ---------- Beschriftung (für das ganze Rundbild, damit beim Drehen nichts springt) ----------
+const cv=$('cv'),g=cv.getContext('2d');let W=0,H=0,DPR=1,dirty=true,layFov=0;
+const FONT='system-ui,-apple-system,"Segoe UI",Roboto,sans-serif',ppd=()=>Math.max(W,H*.55)/view.fov;
+const fmtD=d=>d<9950?(d/1000).toFixed(1).replace('.',',')+' km':Math.round(d/1000)+' km';
+let env=new Float32Array(360);
+function buildEnv(){ // geglättete Oberkante des Horizonts
+  const m=new Float32Array(360);
+  for(let a=0;a<360;a++){let x=-90;for(let j=-80;j<=80;j++)x=Math.max(x,hor[mod(Math.round(a/RES)+j,NAZ)]);m[a]=x}
+  const w=new Float32Array(360);for(let a=0;a<360;a++){let x=-90;for(let j=-7;j<=7;j++)x=Math.max(x,m[mod(a+j,360)]);w[a]=x}
+  for(let a=0;a<360;a++){let x=0;for(let j=-6;j<=6;j++)x+=w[mod(a+j,360)];env[a]=x/13}
+}
+const envAt=az=>{const i=Math.floor(az),f=az-i;return env[mod(i,360)]*(1-f)+env[mod(i+1,360)]*f};
+function layout(){
+  layFov=view.fov;labels=[];const k=ppd(),slots=[],boxes=[],full=360*k,gap=23;
+  g.font='600 14px '+FONT;
+  const near=(a,b)=>{const d=Math.abs(a-b)%full;return Math.min(d,full-d)};
+  for(const p of pois){
+    if(!show[p.kind])continue;const x=p.az*k;
+    if(p.kind!=='ort'){
+      if(slots.some(s=>near(s,x)<gap))continue;slots.push(x);
+      labels.push({p,top:envAt(p.az)});
+    }else{
+      const w=g.measureText(p.name).width+18,y=-p.ang*k;
+      if(boxes.some(b=>near(b.x+b.w/2,x+w/2)<(b.w+w)/2+4&&Math.abs(b.y-y)<21))continue;
+      boxes.push({x,y,w});labels.push({p,w});
+    }
+  }
+}
+function draw(){
+  dirty=false;if(!S)return;
+  if(layFov!==view.fov)layout();
+  const k=ppd(),cx=W/2,cy=H*.52,R=Math.hypot(W,H)/2+20,rr=view.roll*RAD;
+  g.setTransform(DPR,0,0,DPR,0,0);
+  g.save();g.translate(cx,cy);g.rotate(rr);
+  const Y=a=>-(a-view.pitch)*k,X=az=>wrap(az-view.az)*k;
+  const sky=g.createLinearGradient(0,Y(30),0,Y(-1));sky.addColorStop(0,'#7fb2d9');sky.addColorStop(1,'#e6f0f5');
+  g.fillStyle=sky;g.fillRect(-R,-R,2*R,2*R);
+  if(ready){const yb=Y(BOT);if(yb<R){g.fillStyle='#5f7d49';g.fillRect(-R,yb-1,2*R,R-yb+1)}}
+  g.imageSmoothingQuality='high';
+  const cd=360/CH;
+  for(let c=0;c<ready;c++)for(const o of [-360,0,360]){
+    const x=(c*cd-view.az+o)*k;if(x>R||x+cd*k<-R)continue;
+    g.drawImage(chunks[c],x,Y(TOP),cd*k+.7,(TOP-BOT)*k);
+  }
+  // Ortschaften
+  g.lineJoin='round';g.textBaseline='middle';g.textAlign='left';
+  const halo=(t,x,y,c)=>{g.strokeStyle='#fdfefee6';g.lineWidth=4;g.strokeText(t,x,y);g.fillStyle=c;g.fillText(t,x,y)};
+  hits=[];const cR=Math.cos(rr),sR=Math.sin(rr),scr=(x,y)=>[cx+x*cR-y*sR,cy+x*sR+y*cR];
+  for(const l of labels){if(l.p.kind!=='ort')continue;const x=X(l.p.az),y=Y(l.p.ang);if(x<-R-160||x>R||Math.abs(y)>R)continue;
+    g.fillStyle='#fff';g.strokeStyle='#14263a';g.lineWidth=2;g.beginPath();g.rect(x-3.5,y-3.5,7,7);g.fill();g.stroke();
+    g.font=(l.p.place==='city'||l.p.place==='town'?'600 14px ':'500 13px ')+FONT;halo(l.p.name,x+9,y,'#14263a');
+    hits.push([...scr(x,y),l.p],[...scr(x+l.w/2,y),l.p]);
+  }
+  // Gipfel und Pässe: Führungslinie und schräge Schrift
+  for(const l of labels){if(l.p.kind==='ort')continue;const p=l.p,x=X(p.az);if(x<-R-60||x>R)continue;
+    const y=Y(p.ang),yt=Math.min(Y(l.top)-26,y-22),col=p.kind==='pass'?'#a3261c':'#14263a';
+    g.strokeStyle=col;g.globalAlpha=.65;g.lineWidth=1;g.beginPath();g.moveTo(x,y-3);g.lineTo(x,yt);g.stroke();g.globalAlpha=1;
+    g.fillStyle=col;g.beginPath();
+    if(p.kind==='pass'){g.moveTo(x-5,y-5);g.lineTo(x+5,y-5);g.lineTo(x,y+3)}else{g.moveTo(x-5,y+4);g.lineTo(x+5,y+4);g.lineTo(x,y-5)}
+    g.closePath();g.fill();
+    g.save();g.translate(x+2,yt-2);g.rotate(-58*RAD);g.font='600 14px '+FONT;halo(p.name,0,0,col);
+    const w=g.measureText(p.name).width;g.font='400 12px '+FONT;halo(p.e+' m',w+6,0,col);g.restore();
+    hits.push([...scr(x,y),p],[...scr(x+20,yt-34),p],[...scr(x+38,yt-62),p]);
+  }
+  if(picked&&show[picked.kind]){const x=X(picked.az),y=Y(picked.ang);g.strokeStyle='#e08a00';g.lineWidth=3;g.beginPath();g.arc(x,y,11,0,7);g.stroke()}
+  g.restore();
+  // Himmelsrichtungen
+  const by=H-barH-24;g.fillStyle='#fdfefed9';g.fillRect(0,by-13,W,26);g.fillStyle='#14263a';g.textAlign='center';g.textBaseline='middle';
+  const N={0:'N',45:'NO',90:'O',135:'SO',180:'S',225:'SW',270:'W',315:'NW'};
+  for(let a=Math.ceil((view.az-90)/5)*5;a<view.az+90;a+=5){const x=cx+(a-view.az)*k;if(x<-20||x>W+20)continue;const m=mod(a,360);
+    if(N[m]){g.font='700 15px '+FONT;g.fillText(N[m],x,by)}else if(m%15===0){g.font='400 12px '+FONT;g.fillText(m+'°',x,by)}else g.fillRect(x,by-3,1,6)}
+  g.fillStyle='#e08a00';g.beginPath();g.moveTo(cx-6,by-19);g.lineTo(cx+6,by-19);g.lineTo(cx,by-11);g.fill();
+}
+let hits=[],barH=60;
+function resize(){DPR=Math.min(devicePixelRatio||1,3);W=innerWidth;H=innerHeight;cv.width=W*DPR;cv.height=H*DPR;barH=$('bar').offsetHeight||60;$('msg').style.bottom=barH+44+'px';layFov=0;dirty=true}
+addEventListener('resize',resize);
+(function loop(){if(dirty)draw();requestAnimationFrame(loop)})();
+
+// ---------- Meldungen ----------
+function status(t,f){const m=$('msg');m.hidden=!t;if(!t)return;
+  if(f===undefined){m.textContent=t;return}
+  if(!m.querySelector('progress')){m.innerHTML='<span></span><progress max="1"></progress>'}
+  m.firstChild.textContent=t;m.lastChild.value=f}
+function note(t,btn,fn){status(t);const b=document.createElement('button');b.textContent=btn;b.onclick=()=>{status('');fn&&fn()};$('msg').append(document.createElement('br'),b)}
+
+// ---------- Ablauf ----------
+async function go(lat,lon){
+  const my_=++job;const R=+$('iR').value*1e3,above=clamp(parseFloat($('iH').value)||3,1,300);
+  S={lat,lon,R,above,eye:0};pois=[];labels=[];picked=null;ready=0;tiles.clear();for(const k in last)delete last[k];
+  $('start').hidden=true;$('bar').hidden=false;resize();store.set('hz.pos',[lat,lon]);cv.focus();
+  const list=tilesFor(S);let done=0,bad=0,i=0;status('Höhendaten werden geladen',0);
+  await Promise.all([...Array(8)].map(async()=>{while(i<list.length){const t=list[i++];let ok=false;try{ok=await loadTile(...t)}catch{}if(job!==my_)return;if(!ok)bad++;status(`Höhendaten werden geladen (${++done} von ${list.length})`,done/list.length)}}));
+  if(job!==my_)return;
+  const g0=height(mx(lon),my(lat),0);
+  if(g0!==g0){note('Die Höhendaten konnten nicht geladen werden. Bitte prüfen Sie die Internetverbindung.','Erneut versuchen',()=>go(lat,lon));return}
+  S.eye=g0+above;S.bad=bad;
+  if(!await render(S,my_))return;
+  buildEnv();view.pitch=clamp(envAt(view.az)-1,-20,25);dirty=true;
+  names(my_);
+}
+async function names(my_){
+  status('Namen werden aus OpenStreetMap geladen. Das kann bis zu einer Minute dauern.');
+  let raw;try{raw=await loadNames(S)}catch(e){if(job===my_)note(`Die Namen konnten nicht geladen werden (${e.message}).`,'Erneut versuchen',()=>names(my_));return}
+  if(job!==my_)return;const v=await visible(S,raw,my_);if(!v)return;
+  pois=v;layFov=0;dirty=true;const c=k=>v.filter(p=>p.kind===k).length;
+  note(`Sichtbar: ${c('peak')} Gipfel, ${c('pass')} Pässe, ${c('ort')} Orte. Zum Aufdecken weiterer Namen bitte heranzoomen.`+(S.bad?` ${S.bad} Höhenkacheln fehlen, das Panorama kann dort lückenhaft sein.`:''),'Schließen');
+}
+const err=t=>$('err').textContent=t;
+$('f').onsubmit=e=>{e.preventDefault();const m=$('iPos').value.trim().match(/^(-?\d+(?:[.,]\d+)?)\s*°?\s*[,; ]\s*(-?\d+(?:[.,]\d+)?)\s*°?$/);
+  if(!m)return err('Bitte geben Sie Breite und Länge ein, zum Beispiel 47.4211, 10.9853.');
+  const a=+m[1].replace(',','.'),o=+m[2].replace(',','.');if(Math.abs(a)>80||Math.abs(o)>180)return err('Diese Koordinaten liegen außerhalb des unterstützten Bereichs.');err('');go(a,o)};
+$('iEx').onchange=e=>{if(e.target.value)$('iPos').value=e.target.value};
+$('bGps').onclick=()=>{sensors(true);
+  if(!navigator.geolocation)return err('Dieser Browser stellt keinen Standort bereit. Bitte geben Sie Koordinaten ein.');
+  err('Standort wird ermittelt …');
+  navigator.geolocation.getCurrentPosition(p=>{err('');$('iPos').value=p.coords.latitude.toFixed(5)+', '+p.coords.longitude.toFixed(5);go(p.coords.latitude,p.coords.longitude)},
+    e=>err(e.code===1?'Der Standortzugriff wurde nicht erlaubt. Er setzt außerdem eine https-Adresse voraus. Sie können stattdessen Koordinaten eingeben.':'Der Standort konnte nicht ermittelt werden. Bitte geben Sie Koordinaten ein.'),{enableHighAccuracy:true,timeout:2e4,maximumAge:3e4})};
+$('bPos').onclick=()=>{job++;status('');err('');$('start').hidden=false;$('bar').hidden=true};
+for(const [b,k] of [['bPeak','peak'],['bPass','pass'],['bOrt','ort']])$(b).onclick=()=>{show[k]=!show[k];$(b).setAttribute('aria-pressed',show[k]);layFov=0;dirty=true};
+{const p=store.get('hz.pos');if(p)$('iPos').value=p[0].toFixed(5)+', '+p[1].toFixed(5)}
+
+// ---------- Bedienung ----------
+const ptr=new Map();let moved=0,pinch=0;
+const corr=store.get('hz.corr',{az:0,pitch:0});
+function shift(dx,dy){const r=view.roll*RAD,x=dx*Math.cos(r)+dy*Math.sin(r),y=-dx*Math.sin(r)+dy*Math.cos(r),k=ppd();
+  if(sens.on){corr.az=wrap(corr.az-x/k);corr.pitch=clamp(corr.pitch+y/k,-30,30);store.set('hz.corr',corr);apply()}
+  else{view.az=mod(view.az-x/k,360);view.pitch=clamp(view.pitch+y/k,-45,60)}dirty=true}
+function zoom(f){view.fov=clamp(view.fov*f,8,110);dirty=true}
+cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId);ptr.set(e.pointerId,[e.clientX,e.clientY]);if(ptr.size===1)moved=0;pinch=0};
+cv.onpointermove=e=>{const o=ptr.get(e.pointerId);if(!o)return;const dx=e.clientX-o[0],dy=e.clientY-o[1];ptr.set(e.pointerId,[e.clientX,e.clientY]);moved+=Math.abs(dx)+Math.abs(dy);
+  if(ptr.size===2){const [a,b]=[...ptr.values()],d=Math.hypot(a[0]-b[0],a[1]-b[1]);if(pinch)zoom(pinch/d);pinch=d}else if(ptr.size===1&&moved>6)shift(dx,dy)};
+cv.onpointerup=e=>{if(ptr.size===1&&moved<=6)tap(e.clientX,e.clientY);ptr.delete(e.pointerId);if(ptr.size)moved=99;pinch=0};
+cv.onpointercancel=e=>{ptr.delete(e.pointerId);pinch=0};
+cv.addEventListener('wheel',e=>{e.preventDefault();zoom(Math.exp(e.deltaY*.0012))},{passive:false});
+cv.onkeydown=e=>{const s=view.fov/12,k=ppd(),m={ArrowLeft:[s*k,0],ArrowRight:[-s*k,0],ArrowUp:[0,s*k/2],ArrowDown:[0,-s*k/2]}[e.key];if(m){e.preventDefault();shift(...m)}else if(e.key==='+')zoom(.8);else if(e.key==='-')zoom(1.25)};
+function tap(x,y){let b=null,bd=32;for(const [a,c,p] of hits){const d=Math.hypot(a-x,c-y);if(d<bd){bd=d;b=p}}picked=b;dirty=true;
+  if(!b)return;const T={peak:'Gipfel',pass:'Pass',ort:'Ortschaft'}[b.kind];
+  note(`${b.name} · ${T}, ${b.e} m · ${fmtD(b.d)} entfernt · Richtung ${Math.round(b.az)}°`,'Schließen',()=>{picked=null;dirty=true})}
+
+// ---------- Lagesensoren ----------
+// Missweisung 2027 (WMM2025) in Zehntelgrad: 35..70° N, -10..30° O, Schrittweite 5°
+const DECL=[-10,4,15,25,32,39,45,50,53,-11,4,17,27,36,44,50,56,60,-14,2,17,29,39,48,57,64,70,-19,-2,15,29,42,54,65,75,84,-28,-8,11,29,45,60,75,88,101,-38,-15,7,29,49,69,88,105,122,-48,-22,4,30,55,79,103,126,148,-56,-26,4,34,64,93,122,150,176];
+function decl(lat,lon){const y=(lat-35)/5,x=(lon+10)/5;if(y<0||y>7||x<0||x>8)return 0;const j=Math.min(6,y|0),i=Math.min(7,x|0),b=y-j,a=x-i,q=(r,c)=>DECL[r*9+c];
+  return((q(j,i)*(1-a)+q(j,i+1)*a)*(1-b)+(q(j+1,i)*(1-a)+q(j+1,i+1)*a)*b)/10}
+const sens={on:false,az:0,pitch:0,roll:0,has:false,off:null,abs:false,t:0};
+function orient(e){
+  if(e.alpha==null||e.beta==null)return;
+  const ios=typeof e.webkitCompassHeading==='number',abs=e.type==='deviceorientationabsolute'||e.absolute===true;
+  if(!ios&&!abs)return;                       // ohne Nordbezug unbrauchbar
+  if(abs&&!ios&&e.type==='deviceorientation'&&sens.abs)return;if(e.type==='deviceorientationabsolute')sens.abs=true;
+  const a=e.alpha*RAD,b=e.beta*RAD,c=(e.gamma||0)*RAD,sa=Math.sin(a),ca=Math.cos(a),sb=Math.sin(b),cb=Math.cos(b),sg=Math.sin(c),cg=Math.cos(c);
+  // Blickrichtung = Rückseite des Geräts
+  const E=-(ca*sg+cg*sa*sb),N=-(sa*sg-ca*cg*sb),U=-cb*cg;
+  let az=Math.atan2(E,N)/RAD;const pitch=Math.asin(clamp(U,-1,1))/RAD;
+  if(ios){ // iOS: alpha hat keinen festen Nordbezug, daher laufend am Kompass ausrichten
+    if(e.webkitCompassHeading<0)return;
+    const flat=cb>.35,ref=flat?Math.atan2(-cb*sa,ca*cb)/RAD:az,o=wrap(e.webkitCompassHeading-ref);
+    sens.off=sens.off==null?o:wrap(sens.off+wrap(o-sens.off)*(flat?.05:.01));az+=sens.off;
+  }
+  const so=(screen.orientation&&screen.orientation.angle)??window.orientation??0;
+  const lvl=Math.hypot(cb*sg,sb),roll=lvl>.2?wrap(Math.atan2(-cb*sg,sb)/RAD-so):sens.roll;
+  az+=S?decl(S.lat,S.lon):0;
+  const w=sens.has?.18:1;sens.az=mod(sens.az+wrap(az-sens.az)*w,360);sens.pitch+=(pitch-sens.pitch)*w;sens.roll=wrap(sens.roll+wrap(roll-sens.roll)*w);
+  sens.has=true;if(sens.on)apply();
+}
+function apply(){if(!sens.has)return;view.az=mod(sens.az+corr.az,360);view.pitch=clamp(sens.pitch+corr.pitch,-80,80);view.roll=sens.roll;dirty=true}
+async function sensors(quiet){
+  try{if(window.DeviceOrientationEvent&&DeviceOrientationEvent.requestPermission&&await DeviceOrientationEvent.requestPermission()!=='granted')throw 0}
+  catch{if(!quiet)note('Der Zugriff auf die Bewegungssensoren wurde nicht erlaubt. Sie können das Panorama mit dem Finger drehen.','Schließen');return}
+  addEventListener('deviceorientationabsolute',orient);addEventListener('deviceorientation',orient);
+  sens.on=true;sens.has=false;sens.off=null;setBtn();
+  setTimeout(()=>{if(sens.on&&!sens.has){stop();if(!quiet)note('Dieses Gerät liefert keine Kompassdaten. Auf dem Smartphone ist dafür eine https-Adresse nötig. Sie können das Panorama mit dem Finger drehen.','Schließen')}},2500);
+}
+function stop(){sens.on=false;removeEventListener('deviceorientationabsolute',orient);removeEventListener('deviceorientation',orient);view.roll=0;setBtn();dirty=true}
+function setBtn(){$('bSens').classList.toggle('on',sens.on);$('bSens').textContent=sens.on?'Kompass anhalten':'Kompass starten'}
+$('bSens').onclick=async()=>{if(sens.on)return stop();await sensors(false);
+  if(sens.on&&!store.get('hz.hint')&&$('msg').hidden){store.set('hz.hint',1);note('Weicht der Kompass ab? Ziehen Sie das Panorama auf die tatsächliche Horizontlinie. Die Korrektur bleibt gespeichert.','Verstanden')}};
+resize();
+</script>
+</body>
+</html>
