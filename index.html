@@ -8,6 +8,10 @@
 :root{color-scheme:light;--ink:#14263a;--paper:#fdfefe;--pass:#a3261c;--ort:#14263a;--act:#0f5c8c}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;overflow:hidden;background:#cfe3f1;color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;background:#000}
+#cam{position:fixed;left:10px;right:10px;top:calc(30px + env(safe-area-inset-top));margin:auto;max-width:460px;background:#fdfefee6;border-radius:10px;padding:6px 14px}
+#cam label{margin:0;font-weight:500;font-size:14px}#cam input{min-height:32px;padding:0;border:0;background:none;accent-color:var(--act)}
+#busy{position:fixed;top:calc(4px + env(safe-area-inset-top));left:8px;font-size:11px;background:#fdfefecc;border-radius:5px;padding:1px 6px}
 canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;outline:none}
 button,input,select{font:inherit;color:inherit}
 button{min-height:44px;border:0;border-radius:10px;background:var(--paper);padding:8px 14px;cursor:pointer}
@@ -17,7 +21,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,canvas:focus-visib
 #bar button{box-shadow:0 1px 4px #14263a44}
 #bar button[aria-pressed=false]{background:#dde6ec;color:#4c5c6b;text-decoration:line-through}
 #bPass{color:var(--pass)}
-#bSens.on{background:var(--act);color:#fff}
+#bSens.on,#bCam.on{background:var(--act);color:#fff}
 #msg{position:fixed;left:10px;right:10px;bottom:calc(66px + env(safe-area-inset-bottom));margin:auto;max-width:460px;background:var(--paper);border-radius:10px;padding:10px 14px;box-shadow:0 1px 6px #14263a55}
 #msg progress{width:100%;accent-color:var(--act)}
 #msg button{background:#dde6ec;margin-top:6px}
@@ -36,11 +40,15 @@ a{color:var(--act)}
 </style>
 </head>
 <body>
+<video id="vid" playsinline muted autoplay hidden></video>
 <canvas id="cv" tabindex="0" aria-label="Panorama. Mit den Pfeiltasten drehen, mit Plus und Minus zoomen."></canvas>
 <div id="cred"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap-Mitwirkende</a> · Höhen: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener">Terrain Tiles</a></div>
+<div id="busy" hidden>Details werden geladen …</div>
+<div id="cam" hidden><label for="iCam">Kamerawinkel: <span id="oCam"></span> (anpassen, bis die Abstände der Berge stimmen)</label><input id="iCam" type="range" min="40" max="100" step="0.5"></div>
 <div id="msg" role="status" hidden></div>
 <div id="bar" hidden>
   <button id="bSens">Kompass starten</button>
+  <button id="bCam">Kamera</button>
   <button id="bPeak" aria-pressed="true">Gipfel</button>
   <button id="bPass" aria-pressed="true">Pässe</button>
   <button id="bOrt" aria-pressed="true">Orte</button>
@@ -103,9 +111,9 @@ async function loadTile(z,x,y){
     if(!buf)return false;cput(ck,buf);
   }
   const bmp=await createImageBitmap(new Blob([buf],{type:'image/png'}),{colorSpaceConversion:'none',premultiplyAlpha:'none'});
-  dcx.drawImage(bmp,0,0);const p=dcx.getImageData(0,0,256,256).data,h=new Float32Array(65536);
+  dcx.clearRect(0,0,256,256);dcx.drawImage(bmp,0,0);const p=dcx.getImageData(0,0,256,256).data,h=new Float32Array(65536);
   for(let i=0,j=0;i<65536;i++,j+=4)h[i]=p[j]*256+p[j+1]+p[j+2]/256-32768;
-  tiles.set(k,h);return true;
+  tiles.set(k,h);delete last[z];return true;
 }
 function tilesFor(s){
   const out=[];let r0=0;
@@ -122,72 +130,154 @@ function tilesFor(s){
 }
 const last={};
 function hAt(z,u,v){ // bilinear, u/v in Mercator 0..1
-  const n=2**z,X=u*n,Y=v*n,x=Math.floor(X),y=Math.floor(Y),k=tkey(z,x,y);
+  const n=2**z*256,X=u*n-.5,Y=v*n-.5,i=Math.floor(X),j=Math.floor(Y),x=i>>8,y=j>>8,k=tkey(z,x,y);
   let c=last[z];if(!c||c.k!==k)c=last[z]={k,h:tiles.get(k)};
   const h=c.h;if(!h)return NaN;
-  const px=clamp((X-x)*256-.5,0,254.999),py=clamp((Y-y)*256-.5,0,254.999),i=px|0,j=py|0,fx=px-i,fy=py-j,o=j*256+i;
-  return (h[o]*(1-fx)+h[o+1]*fx)*(1-fy)+(h[o+256]*(1-fx)+h[o+257]*fx)*fy;
+  const fx=X-i,fy=Y-j,a=i&255,b=j&255,o=b*256+a;
+  if(a<255&&b<255)return (h[o]*(1-fx)+h[o+1]*fx)*(1-fy)+(h[o+256]*(1-fx)+h[o+257]*fx)*fy;
+  // Kachelrand: Nachbarkachel einbeziehen, damit keine Stufen entstehen
+  const g=(p,q)=>{const m=tiles.get(tkey(z,p>>8,q>>8));return m?m[(q&255)*256+(p&255)]:h[o]};
+  return (h[o]*(1-fx)+g(i+1,j)*fx)*(1-fy)+(g(i,j+1)*(1-fx)+g(i+1,j+1)*fx)*fy;
 }
-function height(u,v,d){
-  let i=0;while(d>LEVELS[i][1])i++;
-  let h=hAt(LEVELS[i][0],u,v);
-  for(let j=i+1;h!==h&&j<LEVELS.length;j++)h=hAt(LEVELS[j][0],u,v);
-  for(let j=i-1;h!==h&&j>=0;j--)h=hAt(LEVELS[j][0],u,v);
+const zoomAt=(L,d)=>{let i=0;while(d>L[i][1])i++;return L[i][0]};
+function height(u,v,d,L=LEVELS){
+  const z=zoomAt(L,d);let h=hAt(z,u,v);
+  for(let j=z-1;h!==h&&j>=9;j--)h=hAt(j,u,v);
+  for(let j=z+1;h!==h&&j<=14;j++)h=hAt(j,u,v);
   return h;
+}
+// Feinere Höhendaten für den sichtbaren Ausschnitt, je nach Zoom. Die ersten 300 m bleiben wie bei der Augenhöhe.
+const FINE=[[[12,300],[13,6e3],[12,18e3],[11,5e4],[10,1e9]],[[12,300],[13,15e3],[12,45e3],[11,1e9]],[[12,300],[14,8e3],[13,25e3],[12,8e4],[11,1e9]]];
+function tilesSector(s,L,azc,w){
+  const out=[];let r0=0;
+  for(const [z,rm] of L){
+    const r1=Math.min(rm,s.R),n=2**z,size=40075016*Math.cos(s.lat*RAD)/n,cx=mx(s.lon)*n,cy=my(s.lat)*n,m=Math.ceil(r1/size)+1;
+    for(let y=Math.floor(cy)-m;y<=cy+m;y++)for(let x=Math.floor(cx)-m;x<=cx+m;x++){
+      let hit=false;
+      for(let a=0;a<=4&&!hit;a++)for(let b=0;b<=4&&!hit;b++){const e=(x+a/4-cx)*size,q=(cy-y-b/4)*size,d=Math.hypot(e,q);
+        hit=d<r1*1.03+size/4&&d>r0*.97-size/4&&Math.abs(wrap(Math.atan2(e,q)/RAD-azc))<w/2+Math.atan2(size/4,d)/RAD}
+      if(hit)out.push([z,mod(x,n),y]);
+    }
+    r0=r1;if(r1>=s.R)break;
+  }
+  return out;
 }
 // ---------- Geometrie ----------
 const elevAngle=(h,d,eye)=>Math.atan2(h-eye-KREF*d*d/(2*RE),d)/RAD;
-function ray(s,az){ // liefert Funktion d -> Höhe
-  const c=Math.cos(az*RAD),q=Math.sin(az*RAD),t=Math.tan(s.lat*RAD);
-  return d=>{const a=d/RE,lat=s.lat+(a*c-a*a*q*q*t/2)/RAD,lon=s.lon+a*q/Math.cos(lat*RAD)/RAD;return height(mod(mx(lon),1),my(lat),d)};
+function hNE(s,n,e,d,L){ // Höhe an einem Punkt n/e Meter nördlich/östlich
+  const a=e/RE,lat=s.lat+(n/RE-a*a*Math.tan(s.lat*RAD)/2)/RAD;
+  return height(mod(mx(s.lon+a/Math.cos(lat*RAD)/RAD),1),my(lat),d,L);
 }
+function ray(s,az,L){const c=Math.cos(az*RAD),q=Math.sin(az*RAD);return d=>hNE(s,d*c,d*q,d,L)} // d -> Höhe
 function distAz(s,lat,lon){
   const a=s.lat*RAD,b=lat*RAD,l=(lon-s.lon)*RAD,h=Math.sin((b-a)/2)**2+Math.cos(a)*Math.cos(b)*Math.sin(l/2)**2;
   return [2*RE*Math.asin(Math.sqrt(h)),mod(Math.atan2(Math.sin(l)*Math.cos(b),Math.cos(a)*Math.sin(b)-Math.sin(a)*Math.cos(b)*Math.cos(l))/RAD,360)];
 }
-function steps(R){const a=[];for(let d=40;d<=R;d+=clamp(d*.008,25,150))a.push(d);return a}
+function steps(R,q=.008,lo=25,hi=150){const a=[];for(let d=40;d<=R;d+=clamp(d*q,lo,hi))a.push(d);return a}
 
 // ---------- Panorama zeichnen (360° als Bild) ----------
 const RES=.06,NAZ=6000,TOP=40,BOT=-50,NP=Math.round((TOP-BOT)/RES),CH=8,CW=NAZ/CH;
 const chunks=[...Array(CH)].map(()=>{const c=document.createElement('canvas');c.width=CW;c.height=NP;return c});
-let ready=0;const hor=new Float32Array(NAZ);
-async function render(s,my_){
-  ready=0;const ds=steps(s.R),n=ds.length;let prev=new Float32Array(n),cur=new Float32Array(n);
-  const haze=ds.map(d=>1-Math.exp(-d/42e3));
-  const f0=ray(s,360-RES);for(let k=0;k<n;k++)prev[k]=f0(ds[k]);
-  for(let c=0;c<CH;c++){
-    const ctx=chunks[c].getContext('2d'),img=ctx.createImageData(CW,NP),px=img.data;
-    for(let i=0;i<CW;i++){
-      const ia=c*CW+i,f=ray(s,ia*RES);let yTop=NP,mA=-90,hid=0,hidD=0,ph=s.eye-s.above;
-      for(let k=0;k<n;k++){
-        const d=ds[k],h=cur[k]=f(d);if(h!==h){continue}
-        const a=elevAngle(h,d,s.eye);
-        if(a<=mA){if(!hid){hid=1;hidD=d}ph=h;continue}
-        const y=Math.max(0,Math.ceil((TOP-a)/RES));
-        if(y<yTop){
-          const st=k?d-ds[k-1]:40,al=(h-ph)/st,cr=(h-prev[k])/Math.max(d*RES*RAD,30);
-          // Licht von links oben
-          const sh=clamp(.74+.42*(cr===cr?cr:0)/Math.hypot(1,cr||0,al)-.16*Math.min(1,Math.abs(al)),.38,1.12);
-          const rock=clamp((h-1500)/700,0,1),snow=clamp((h-2700)/350,0,1);
-          let r=112+(150-112)*rock,g=146+(146-146)*rock,b=84+(138-84)*rock;
-          r+=(246-r)*snow;g+=(249-g)*snow;b+=(252-b)*snow;
-          const z=haze[k];r=r*sh*(1-z)+176*z;g=g*sh*(1-z)+203*z;b=b*sh*(1-z)+224*z;
-          for(let yy=y;yy<yTop;yy++){const o=(yy*CW+i)*4;px[o]=r;px[o+1]=g;px[o+2]=b;px[o+3]=255}
-          if(hid&&yTop<NP&&d-hidD>Math.max(300,hidD*.12)){ // Kante vor verdecktem Bereich
-            const w=clamp(1.1-hidD/9e4,.3,.9);
-            for(let e=0;e<2;e++){const yy=yTop+e;if(yy<NP){const o=(yy*CW+i)*4;px[o]+=(34-px[o])*w;px[o+1]+=(56-px[o+1])*w;px[o+2]+=(78-px[o+2])*w}}
-          }
-          yTop=y;
-        }
-        hid=0;mA=a;ph=h;
+let ready=0,horMax=0;const hor=new Float32Array(NAZ);
+// Rechnet einen Streifen des Panoramas. rows=0: nur Horizontlinie und Geländekanten (Kameramodus).
+async function strip(s,o,alive,prog){
+  const {az0,res,cols,top,rows,L,ds,ctx,lw}=o,n=ds.length,H_=new Float32Array(cols),edges=[],BLK=50;
+  const B=new Float32Array(rows*4),cosl=Math.cos(s.lat*RAD),cell=ds.map(d=>40075016*cosl/2**zoomAt(L,d)/256);
+  let t=performance.now(),img=null;
+  for(let i=0;i<cols;i++){
+    if(rows&&i%BLK===0)img=ctx.createImageData(Math.min(BLK,cols-i),rows);
+    const az=az0+(i+.5)*res,c=Math.cos(az*RAD),q=Math.sin(az*RAD);
+    let T=rows,mA=-90,hid=0;B.fill(0);
+    for(let k=0;k<n;k++){
+      const d=ds[k],h=hNE(s,d*c,d*q,d,L);if(h!==h)continue;
+      const a=elevAngle(h,d,s.eye);
+      if(a<=mA){if(!hid)hid=d;continue}
+      if(hid&&mA>-90){ // Kante vor verdecktem Bereich, umso kräftiger, je größer der Tiefensprung
+        let w=clamp(((d-hid)/hid-.08)/.3,0,1)*clamp(1.1-hid/9e4,.3,.9);
+        if(w>.05&&d-hid>200){if(w>.3)edges.push(i,mA,w);
+          for(let y=Math.floor(T);rows&&y<T+lw&&y<rows;y++){const p=(Math.min(y+1,T+lw)-Math.max(y,T))*w,j=y*4,al=B[j+3];B[j]+=(34*al-B[j])*p;B[j+1]+=(56*al-B[j+1])*p;B[j+2]+=(78*al-B[j+2])*p}}
       }
-      if(yTop<NP)for(let e=0;e<2;e++){const yy=yTop+e;if(yy<NP){const o=(yy*CW+i)*4;px[o]=52;px[o+1]=78;px[o+2]=104}}
-      hor[ia]=mA;[prev,cur]=[cur,prev];
-      if(i%60===59){status(`Panorama wird berechnet`,(c*CW+i)/NAZ);await tick();if(job!==my_)return false}
+      hid=0;mA=a;
+      const yf=Math.max(0,(top-a)/res);
+      if(yf<T){
+        const e=Math.max(cell[k]*1.2,d*res*RAD*1.5),N=d*c,E=d*q;
+        let cr=(hNE(s,N-e*q,E+e*c,d,L)-hNE(s,N+e*q,E-e*c,d,L))/(2*e),al=(hNE(s,N+e*c,E+e*q,d,L)-hNE(s,N-e*c,E-e*q,d,L))/(2*e);
+        if(cr!==cr)cr=0;if(al!==al)al=0;
+        const sh=clamp(.76+.44*cr/Math.hypot(1,cr,al)-.16*Math.min(1,Math.abs(al)),.36,1.14); // Licht von links
+        const rock=clamp((h-1500)/700,0,1),snow=clamp((h-2700)/350,0,1),z=1-Math.exp(-d/42e3);
+        let r=112+38*rock,g=146,b=84+54*rock;r+=(246-r)*snow;g+=(249-g)*snow;b+=(252-b)*snow;
+        r=Math.min(255,r*sh)*(1-z)+176*z;g=Math.min(255,g*sh)*(1-z)+203*z;b=Math.min(255,b*sh)*(1-z)+224*z;
+        for(let y=Math.floor(yf);y<T;y++){const p=Math.min(y+1,T)-Math.max(y,yf),j=y*4;B[j]+=r*p;B[j+1]+=g*p;B[j+2]+=b*p;B[j+3]+=p} // Flächenanteil = Kantenglättung
+        T=yf;
+      }
     }
-    ctx.putImageData(img,0,0);ready=c+1;dirty=true;
+    for(let y=Math.floor(T);rows&&y<T+lw&&y<rows;y++){const p=(Math.min(y+1,T+lw)-Math.max(y,T))*.8,j=y*4,al=B[j+3];B[j]+=(52*al-B[j])*p;B[j+1]+=(78*al-B[j+1])*p;B[j+2]+=(104*al-B[j+2])*p}
+    H_[i]=mA;
+    if(rows){const x=i%BLK,w=img.width,D=img.data;
+      for(let y=Math.floor(T);y<rows;y++){const j=y*4,al=B[j+3],m=(y*w+x)*4;if(al>0){D[m]=B[j]/al;D[m+1]=B[j+1]/al;D[m+2]=B[j+2]/al;D[m+3]=al*255}}
+      if(x===w-1)ctx.putImageData(img,i-x,0)}
+    if(performance.now()-t>14){prog&&prog(i/cols);await tick();if(!alive())return null;t=performance.now()}
+  }
+  return {hor:H_,edges};
+}
+async function render(s,my_){
+  ready=0;horMax=-90;const ds=steps(s.R);
+  for(let c=0;c<CH;c++){
+    const r=await strip(s,{az0:c*CW*RES,res:RES,cols:CW,top:TOP,rows:NP,L:LEVELS,ds,ctx:chunks[c].getContext('2d'),lw:1},()=>job===my_,f=>status('Panorama wird berechnet',(c+f)/CH));
+    if(!r)return false;
+    hor.set(r.hor,c*CW);for(const h of r.hor)horMax=Math.max(horMax,h);ready=c+1;dirty=true;
   }
   return true;
+}
+// ---------- Sichtbarer Ausschnitt in voller Pixelauflösung ----------
+let patch=null,pjob=0,pwin=null,lastK=0;
+const tierNow=()=>{const w=W/ppd();return w<9?2:w<24?1:0};
+function covers(p){
+  if(!p)return false;const k=ppd(),vw=W/k,vh=H/k;
+  return Math.abs(p.res*k*DPR-1)<.02&&p.cam===cam.on&&p.tier===tierNow()&&Math.abs(wrap(view.az-p.azc))+vw/2<=p.w/2+.01
+    &&(p.cam||(p.top>=Math.min(view.pitch+vh*.53,horMax+1.4)&&p.top-p.h<=Math.max(view.pitch-vh*.5,BOT+.1)));
+}
+setInterval(()=>{
+  if(!S||ready<CH||!W||document.hidden)return;
+  const k=ppd();if(k!==lastK){lastK=k;return}          // warten, bis der Zoom ruht
+  if(covers(pwin)||(!pwin&&covers(patch)))return;
+  const vw=W/k,vh=H/k,top=Math.min(view.pitch+vh*.75,horMax+1.5),bot=Math.max(view.pitch-vh*.7,BOT),res=1/(k*DPR);
+  if(!cam.on&&top-bot<=res)return;
+  detail({azc:view.az,w:Math.min(vw*1.5,200),top,h:top-bot,res,tier:tierNow(),cam:cam.on});
+},110);
+async function detail(w){
+  const my_=++pjob,j0=job,s=S,alive=()=>pjob===my_&&job===j0;pwin=w;
+  const L=FINE[w.tier],ds=w.tier===2?steps(s.R,.003,12,60):w.tier===1?steps(s.R,.004,15,80):steps(s.R,.006,20,110);
+  const go_=async()=>{
+    const cols=Math.round(w.w/w.res),rows=w.cam?0:Math.ceil(w.h/w.res);let c=null;
+    if(rows){c=document.createElement('canvas');c.width=cols;c.height=rows}
+    const r=await strip(s,{az0:w.azc-cols*w.res/2,res:w.res,cols,top:w.top,rows,L,ds,ctx:c&&c.getContext('2d'),lw:DPR*.9},alive);
+    if(!r)return false;
+    if(patch&&patch.c)patch.c.width=0; // Speicher auf iOS sofort freigeben
+    patch={...w,w:cols*w.res,h:rows*w.res,c,...r};
+    for(const p of pois)if(Math.abs(wrap(p.az-w.azc))<w.w/2)p.ang=elevAngle(topH(p,p.d,L),p.d,s.eye);
+    dirty=true;return true;
+  };
+  try{
+    const all=tilesSector(s,L,w.azc,w.w),miss=all.filter(q=>!tiles.has(tkey(...q)));
+    if(!await go_())return;
+    if(miss.length){
+      $('busy').hidden=false;let i=0,got=0;
+      await Promise.all([...Array(6)].map(async()=>{while(i<miss.length&&alive()){const q=miss[i++];try{if(await loadTile(...q))got++}catch{}}}));
+      if(!alive())return;
+      const keep=new Set(all.map(q=>tkey(...q)));
+      if(tiles.size>baseKeys.size+240)for(const k of tiles.keys()){if(tiles.size<=baseKeys.size+240)break;if(!baseKeys.has(k)&&!keep.has(k))tiles.delete(k)}
+      for(const k in last)delete last[k];
+      if(got)await go_();
+    }
+  }finally{if(pjob===my_){pwin=null;$('busy').hidden=true;if(patch)Object.assign(patch,{tier:w.tier})}}
+}
+let baseKeys=new Set();
+// Geländehöhe am Ziel; bei Gipfeln das Maximum der Umgebung, da OSM-Punkt und Höhenraster leicht abweichen
+function topH(p,d,L){
+  const u=mx(p.lon),v=my(p.lat);let h=height(u,v,d,L);
+  if(p.kind==='peak'){const r=(d>25e3?120:60)/(40075016*Math.cos(p.lat*RAD));for(const [a,b] of [[1,0],[-1,0],[0,1],[0,-1],[.7,.7],[-.7,.7],[.7,-.7],[-.7,-.7]]){const q=height(u+a*r,v+b*r,d,L);if(q>h)h=q}}
+  return h;
 }
 
 // ---------- Namen aus OpenStreetMap ----------
@@ -226,17 +316,15 @@ async function visible(s,list,my_){
   for(let i=0;i<list.length;i++){
     if(performance.now()-t>40){status('Sichtbarkeit wird geprüft',i/list.length);await tick();if(job!==my_)return null;t=performance.now()}
     const p=list[i],[d,az]=distAz(s,p.lat,p.lon);if(d>s.R||d<60)continue;
-    // Geländehöhe am Ziel; bei Gipfeln das Maximum der Umgebung, da OSM-Punkt und Höhenraster leicht abweichen
-    const u=mx(p.lon),v=my(p.lat);let h=height(u,v,d);if(h!==h)continue;
-    if(p.kind==='peak'){const r=(d>25e3?120:60)/(40075016*Math.cos(p.lat*RAD));for(const [a,b] of [[1,0],[-1,0],[0,1],[0,-1],[.7,.7],[-.7,.7],[.7,-.7],[-.7,-.7]]){const q=height(u+a*r,v+b*r,d);if(q>h)h=q}}
+    const h=topH(p,d);if(h!==h)continue;
     const drawn=elevAngle(h,d,s.eye);
     let top=h+(p.kind==='ort'?10:p.kind==='pass'?4:0);if(p.kind==='peak'&&p.ele>h&&p.ele-h<200)top=p.ele;
     const a=elevAngle(top,d,s.eye)+.04,lim=d-Math.max(p.kind==='ort'?90:140,d*.012);
-    if(a<hor[Math.round(az/RES)%NAZ]-60)continue;
+    if(a<hor[Math.floor(az/RES)%NAZ]-60)continue;
     const f=ray(s,az);let ok=true;
     for(let k=0;k<ds.length&&ds[k]<lim;k++){if(elevAngle(f(ds[k]),ds[k],s.eye)>a){ok=false;break}}
     if(!ok)continue;
-    let H=-90;for(let j=-3;j<=3;j++)H=Math.max(H,hor[mod(Math.round(az/RES)+j,NAZ)]);
+    let H=-90;for(let j=-3;j<=3;j++)H=Math.max(H,hor[mod(Math.floor(az/RES)+j,NAZ)]);
     const sky=drawn>H-.12,e=p.ele||Math.round(h);
     let sc;
     if(p.kind==='peak')sc=(sky?2:0)+(e-s.eye)/900+(p.wiki?.7:0)-d/4e4+Math.max(0,drawn)*.12;
@@ -250,18 +338,18 @@ async function visible(s,list,my_){
 
 // ---------- Beschriftung (für das ganze Rundbild, damit beim Drehen nichts springt) ----------
 const cv=$('cv'),g=cv.getContext('2d');let W=0,H=0,DPR=1,dirty=true,layFov=0;
-const FONT='system-ui,-apple-system,"Segoe UI",Roboto,sans-serif',ppd=()=>Math.max(W,H*.55)/view.fov;
+const FONT='system-ui,-apple-system,"Segoe UI",Roboto,sans-serif',ppd=()=>cam.on?camF()*RAD:Math.max(W,H*.55)/view.fov;
 const fmtD=d=>d<9950?(d/1000).toFixed(1).replace('.',',')+' km':Math.round(d/1000)+' km';
 let env=new Float32Array(360);
 function buildEnv(){ // geglättete Oberkante des Horizonts
   const m=new Float32Array(360);
-  for(let a=0;a<360;a++){let x=-90;for(let j=-80;j<=80;j++)x=Math.max(x,hor[mod(Math.round(a/RES)+j,NAZ)]);m[a]=x}
+  for(let a=0;a<360;a++){let x=-90;for(let j=-80;j<=80;j++)x=Math.max(x,hor[mod(Math.floor(a/RES)+j,NAZ)]);m[a]=x}
   const w=new Float32Array(360);for(let a=0;a<360;a++){let x=-90;for(let j=-7;j<=7;j++)x=Math.max(x,m[mod(a+j,360)]);w[a]=x}
   for(let a=0;a<360;a++){let x=0;for(let j=-6;j<=6;j++)x+=w[mod(a+j,360)];env[a]=x/13}
 }
 const envAt=az=>{const i=Math.floor(az),f=az-i;return env[mod(i,360)]*(1-f)+env[mod(i+1,360)]*f};
 function layout(){
-  layFov=view.fov;labels=[];const k=ppd(),slots=[],boxes=[],full=360*k,gap=23;
+  layFov=ppd();labels=[];const k=ppd(),slots=[],boxes=[],full=360*k,gap=23;
   g.font='600 14px '+FONT;
   const near=(a,b)=>{const d=Math.abs(a-b)%full;return Math.min(d,full-d)};
   for(const p of pois){
@@ -278,32 +366,42 @@ function layout(){
 }
 function draw(){
   dirty=false;if(!S)return;
-  if(layFov!==view.fov)layout();
-  const k=ppd(),cx=W/2,cy=H*.52,R=Math.hypot(W,H)/2+20,rr=view.roll*RAD;
-  g.setTransform(DPR,0,0,DPR,0,0);
+  if(layFov!==ppd())layout();
+  const k=ppd(),cx=W/2,cy=cam.on?H/2:H*.52,R=Math.hypot(W,H)/2+20,rr=view.roll*RAD;
+  g.setTransform(DPR,0,0,DPR,0,0);if(cam.on)g.clearRect(0,0,W,H);
   g.save();g.translate(cx,cy);g.rotate(rr);
-  const Y=a=>-(a-view.pitch)*k,X=az=>wrap(az-view.az)*k;
-  const sky=g.createLinearGradient(0,Y(30),0,Y(-1));sky.addColorStop(0,'#7fb2d9');sky.addColorStop(1,'#e6f0f5');
-  g.fillStyle=sky;g.fillRect(-R,-R,2*R,2*R);
-  if(ready){const yb=Y(BOT);if(yb<R){g.fillStyle='#5f7d49';g.fillRect(-R,yb-1,2*R,R-yb+1)}}
-  g.imageSmoothingQuality='high';
-  const cd=360/CH;
-  for(let c=0;c<ready;c++)for(const o of [-360,0,360]){
-    const x=(c*cd-view.az+o)*k;if(x>R||x+cd*k<-R)continue;
-    g.drawImage(chunks[c],x,Y(TOP),cd*k+.7,(TOP-BOT)*k);
+  const f=cam.on?camF():0,cp=Math.cos(view.pitch*RAD),sp=Math.sin(view.pitch*RAD);
+  // Kamera: echte Perspektive. Panorama: gleichmäßige Winkelabstände.
+  const pos=(az,a)=>{const D=wrap(az-view.az);if(!f)return[D*k,-(a-view.pitch)*k];if(Math.abs(D)>75)return[1e5,1e5];
+    const ca=Math.cos(a*RAD),x=ca*Math.sin(D*RAD),y=ca*Math.cos(D*RAD),z=Math.sin(a*RAD),q=y*cp+z*sp;return q<.1?[1e5,1e5]:[f*x/q,-f*(z*cp-y*sp)/q]};
+  const Y=a=>-(a-view.pitch)*k;
+  if(cam.on)camLines(pos,k,R);else{
+    const sky=g.createLinearGradient(0,Y(30),0,Y(-1));sky.addColorStop(0,'#7fb2d9');sky.addColorStop(1,'#e6f0f5');
+    g.fillStyle=sky;g.fillRect(-R,-R,2*R,2*R);
+    if(ready){const yb=Y(BOT);if(yb<R){g.fillStyle='#5f7d49';g.fillRect(-R,yb-1,2*R,R-yb+1)}}
+    g.imageSmoothingQuality='high';
+    const base=()=>{const cd=360/CH;for(let c=0;c<ready;c++)for(const o of [-360,0,360]){const x=(c*cd-view.az+o)*k;if(x>R||x+cd*k<-R)continue;g.drawImage(chunks[c],x,Y(TOP),cd*k+.7,(TOP-BOT)*k)}};
+    const p=patch&&patch.c?patch:null;
+    if(!p)base();else{
+      let x=(wrap(p.azc-view.az)-p.w/2)*k,y=Y(p.top);const w=p.w*k,h=p.h*k;
+      if(Math.abs(view.roll)<.01){x=(Math.round((x+cx)*DPR))/DPR-cx;y=(Math.round((y+cy)*DPR))/DPR-cy} // auf Gerätepixel einrasten
+      // Grobes Rundbild nur außerhalb des scharfen Ausschnitts
+      g.save();g.beginPath();g.rect(-R,-R,2*R,2*R);const y0=p.top>=horMax+1.4?-R:y;g.rect(x,y0,w,y+h-y0);g.clip('evenodd');base();g.restore();
+      g.drawImage(p.c,x,y,w,h);
+    }
   }
   // Ortschaften
   g.lineJoin='round';g.textBaseline='middle';g.textAlign='left';
   const halo=(t,x,y,c)=>{g.strokeStyle='#fdfefee6';g.lineWidth=4;g.strokeText(t,x,y);g.fillStyle=c;g.fillText(t,x,y)};
   hits=[];const cR=Math.cos(rr),sR=Math.sin(rr),scr=(x,y)=>[cx+x*cR-y*sR,cy+x*sR+y*cR];
-  for(const l of labels){if(l.p.kind!=='ort')continue;const x=X(l.p.az),y=Y(l.p.ang);if(x<-R-160||x>R||Math.abs(y)>R)continue;
+  for(const l of labels){if(l.p.kind!=='ort')continue;const [x,y]=pos(l.p.az,l.p.ang);if(x<-R-160||x>R||Math.abs(y)>R)continue;
     g.fillStyle='#fff';g.strokeStyle='#14263a';g.lineWidth=2;g.beginPath();g.rect(x-3.5,y-3.5,7,7);g.fill();g.stroke();
     g.font=(l.p.place==='city'||l.p.place==='town'?'600 14px ':'500 13px ')+FONT;halo(l.p.name,x+9,y,'#14263a');
     hits.push([...scr(x,y),l.p],[...scr(x+l.w/2,y),l.p]);
   }
   // Gipfel und Pässe: Führungslinie und schräge Schrift
-  for(const l of labels){if(l.p.kind==='ort')continue;const p=l.p,x=X(p.az);if(x<-R-60||x>R)continue;
-    const y=Y(p.ang),yt=Math.min(Y(l.top)-26,y-22),col=p.kind==='pass'?'#a3261c':'#14263a';
+  for(const l of labels){if(l.p.kind==='ort')continue;const p=l.p,[x,y]=pos(p.az,p.ang);if(x<-R-60||x>R)continue;
+    const yt=Math.min(pos(p.az,l.top)[1]-26,y-22),col=p.kind==='pass'?'#a3261c':'#14263a';
     g.strokeStyle=col;g.globalAlpha=.65;g.lineWidth=1;g.beginPath();g.moveTo(x,y-3);g.lineTo(x,yt);g.stroke();g.globalAlpha=1;
     g.fillStyle=col;g.beginPath();
     if(p.kind==='pass'){g.moveTo(x-5,y-5);g.lineTo(x+5,y-5);g.lineTo(x,y+3)}else{g.moveTo(x-5,y+4);g.lineTo(x+5,y+4);g.lineTo(x,y-5)}
@@ -312,17 +410,46 @@ function draw(){
     const w=g.measureText(p.name).width;g.font='400 12px '+FONT;halo(p.e+' m',w+6,0,col);g.restore();
     hits.push([...scr(x,y),p],[...scr(x+20,yt-34),p],[...scr(x+38,yt-62),p]);
   }
-  if(picked&&show[picked.kind]){const x=X(picked.az),y=Y(picked.ang);g.strokeStyle='#e08a00';g.lineWidth=3;g.beginPath();g.arc(x,y,11,0,7);g.stroke()}
+  if(picked&&show[picked.kind]){const [x,y]=pos(picked.az,picked.ang);g.strokeStyle='#e08a00';g.lineWidth=3;g.beginPath();g.arc(x,y,11,0,7);g.stroke()}
   g.restore();
   // Himmelsrichtungen
   const by=H-barH-24;g.fillStyle='#fdfefed9';g.fillRect(0,by-13,W,26);g.fillStyle='#14263a';g.textAlign='center';g.textBaseline='middle';
   const N={0:'N',45:'NO',90:'O',135:'SO',180:'S',225:'SW',270:'W',315:'NW'};
-  for(let a=Math.ceil((view.az-90)/5)*5;a<view.az+90;a+=5){const x=cx+(a-view.az)*k;if(x<-20||x>W+20)continue;const m=mod(a,360);
-    if(N[m]){g.font='700 15px '+FONT;g.fillText(N[m],x,by)}else if(m%15===0){g.font='400 12px '+FONT;g.fillText(m+'°',x,by)}else g.fillRect(x,by-3,1,6)}
+  const st=k>45?1:5;for(let a=Math.ceil((view.az-90)/st)*st;a<view.az+90;a+=st){const x=cx+(f?(Math.abs(a-view.az)<75?f*Math.tan((a-view.az)*RAD):1e5):(a-view.az)*k);if(x<-20||x>W+20)continue;const m=mod(a,360);
+    if(N[m]){g.font='700 15px '+FONT;g.fillText(N[m],x,by)}else if(m%(k>45?5:15)===0){g.font='400 12px '+FONT;g.fillText(m+'°',x,by)}else g.fillRect(x,by-3,1,6)}
   g.fillStyle='#e08a00';g.beginPath();g.moveTo(cx-6,by-19);g.lineTo(cx+6,by-19);g.lineTo(cx,by-11);g.fill();
 }
 let hits=[],barH=60;
-function resize(){DPR=Math.min(devicePixelRatio||1,3);W=innerWidth;H=innerHeight;cv.width=W*DPR;cv.height=H*DPR;barH=$('bar').offsetHeight||60;$('msg').style.bottom=barH+44+'px';layFov=0;dirty=true}
+// ---------- Kamera ----------
+const cam={on:false,zoom:1,fov:store.get('hz.cam',65),stream:null}; // fov: Bildwinkel der langen Seite
+function camF(){const v=$('vid'),w=v.videoWidth||W,h=v.videoHeight||H;return Math.max(w,h)/2/Math.tan(cam.fov*RAD/2)*Math.max(W/w,H/h)*cam.zoom}
+function camLines(pos,k,R){ // Horizontlinie und Geländekanten über dem Kamerabild
+  const half=Math.min(70,R/k*1.3),p=patch,pts=[];
+  const inP=az=>p&&Math.abs(wrap(az-p.azc))<p.w/2;
+  if(ready===CH)for(let a=-half;a<=half;a+=RES){const az=view.az+a;if(!inP(az))pts.push([a,hor[mod(Math.floor(az/RES),NAZ)]])}
+  if(p){const o=wrap(p.azc-view.az)-p.w/2,n=p.hor.length,st=Math.max(1,Math.round(DPR/2));for(let i=0;i<n;i+=st)pts.push([o+(i+.5)*p.res,p.hor[i]])}
+  pts.sort((a,b)=>a[0]-b[0]);
+  g.beginPath();let pen=false;for(const [a,e] of pts){const [x,y]=pos(view.az+a,e);if(Math.abs(x)>R*1.5){pen=false;continue}pen?g.lineTo(x,y):g.moveTo(x,y);pen=true}
+  g.lineJoin='round';g.strokeStyle='#14263a99';g.lineWidth=4;g.stroke();g.strokeStyle='#ffd23f';g.lineWidth=1.8;g.stroke();
+  if(p){g.beginPath();const o=p.azc-p.w/2,E=p.edges;for(let i=0;i<E.length;i+=3){const [x,y]=pos(o+(E[i]+.5)*p.res,E[i+1]);if(Math.abs(x)<R&&Math.abs(y)<R)g.rect(x-.5,y-.5,1,1)}g.fillStyle='#ffd23fb0';g.fill()}
+}
+function camOff(){cam.on=false;if(cam.stream)cam.stream.getTracks().forEach(t=>t.stop());cam.stream=null;$('vid').srcObject=null;$('vid').hidden=true;$('cam').hidden=true;$('bCam').classList.remove('on');$('bCam').textContent='Kamera';layFov=0;dirty=true}
+async function camOn(){
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)return note('Dieser Browser stellt hier keine Kamera bereit. Dafür ist eine https-Adresse nötig.','Schließen');
+  if(!sens.on)await sensors(true);
+  let st;try{st=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}}})}
+  catch(e){return note(e.name==='NotAllowedError'?'Der Kamerazugriff wurde nicht erlaubt. Sie können ihn in den Einstellungen des Browsers für diese Seite freigeben.':'Es konnte keine Kamera gestartet werden.','Schließen')}
+  if($('bar').hidden){st.getTracks().forEach(t=>t.stop());return}
+  const v=$('vid');cam.stream=st;v.srcObject=st;v.hidden=false;try{await v.play()}catch{}
+  if(cam.stream!==st)return;
+  st.getVideoTracks()[0].onended=()=>{if(cam.stream===st)camOff()};
+  cam.on=true;cam.zoom=1;v.style.transform='';$('cam').hidden=false;$('bCam').classList.add('on');$('bCam').textContent='Kamera aus';layFov=0;dirty=true;
+  if(!store.get('hz.camhint')){store.set('hz.camhint',1);note('Ziehen Sie die gelbe Linie auf den tatsächlichen Horizont. Passen die Abstände zwischen den Bergen nicht, verändern Sie oben den Kamerawinkel. Beides bleibt gespeichert.','Verstanden')}
+}
+$('bCam').onclick=()=>cam.on?camOff():camOn();
+$('vid').addEventListener('resize',()=>{layFov=0;dirty=true});
+{const i=$('iCam'),o=()=>$('oCam').textContent=String(cam.fov).replace('.',',')+'°';i.value=cam.fov;o();i.oninput=()=>{cam.fov=+i.value;store.set('hz.cam',cam.fov);o();layFov=0;dirty=true}}
+function resize(){W=innerWidth;H=innerHeight;DPR=Math.min(devicePixelRatio||1,3,Math.sqrt(6.5e6/(W*H)));cv.width=W*DPR;cv.height=H*DPR;barH=$('bar').offsetHeight||60;$('msg').style.bottom=barH+44+'px';layFov=0;dirty=true}
 addEventListener('resize',resize);
 (function loop(){if(dirty)draw();requestAnimationFrame(loop)})();
 
@@ -336,12 +463,12 @@ function note(t,btn,fn){status(t);const b=document.createElement('button');b.tex
 // ---------- Ablauf ----------
 async function go(lat,lon){
   const my_=++job;const R=+$('iR').value*1e3,above=clamp(parseFloat($('iH').value)||3,1,300);
-  S={lat,lon,R,above,eye:0};pois=[];labels=[];picked=null;ready=0;tiles.clear();for(const k in last)delete last[k];
+  S={lat,lon,R,above,eye:0};pois=[];labels=[];picked=null;ready=0;patch=null;pwin=null;pjob++;$('busy').hidden=true;tiles.clear();for(const k in last)delete last[k];
   $('start').hidden=true;$('bar').hidden=false;resize();store.set('hz.pos',[lat,lon]);cv.focus();
   const list=tilesFor(S);let done=0,bad=0,i=0;status('Höhendaten werden geladen',0);
   await Promise.all([...Array(8)].map(async()=>{while(i<list.length){const t=list[i++];let ok=false;try{ok=await loadTile(...t)}catch{}if(job!==my_)return;if(!ok)bad++;status(`Höhendaten werden geladen (${++done} von ${list.length})`,done/list.length)}}));
   if(job!==my_)return;
-  const g0=height(mx(lon),my(lat),0);
+  baseKeys=new Set(tiles.keys());const g0=height(mx(lon),my(lat),0);
   if(g0!==g0){note('Die Höhendaten konnten nicht geladen werden. Bitte prüfen Sie die Internetverbindung.','Erneut versuchen',()=>go(lat,lon));return}
   S.eye=g0+above;S.bad=bad;
   if(!await render(S,my_))return;
@@ -352,7 +479,7 @@ async function names(my_){
   status('Namen werden aus OpenStreetMap geladen. Das kann bis zu einer Minute dauern.');
   let raw;try{raw=await loadNames(S)}catch(e){if(job===my_)note(`Die Namen konnten nicht geladen werden (${e.message}).`,'Erneut versuchen',()=>names(my_));return}
   if(job!==my_)return;const v=await visible(S,raw,my_);if(!v)return;
-  pois=v;layFov=0;dirty=true;const c=k=>v.filter(p=>p.kind===k).length;
+  pois=v;layFov=0;dirty=true;patch=null;const c=k=>v.filter(p=>p.kind===k).length;
   note(`Sichtbar: ${c('peak')} Gipfel, ${c('pass')} Pässe, ${c('ort')} Orte. Zum Aufdecken weiterer Namen bitte heranzoomen.`+(S.bad?` ${S.bad} Höhenkacheln fehlen, das Panorama kann dort lückenhaft sein.`:''),'Schließen');
 }
 const err=t=>$('err').textContent=t;
@@ -365,7 +492,7 @@ $('bGps').onclick=()=>{sensors(true);
   err('Standort wird ermittelt …');
   navigator.geolocation.getCurrentPosition(p=>{err('');$('iPos').value=p.coords.latitude.toFixed(5)+', '+p.coords.longitude.toFixed(5);go(p.coords.latitude,p.coords.longitude)},
     e=>err(e.code===1?'Der Standortzugriff wurde nicht erlaubt. Er setzt außerdem eine https-Adresse voraus. Sie können stattdessen Koordinaten eingeben.':'Der Standort konnte nicht ermittelt werden. Bitte geben Sie Koordinaten ein.'),{enableHighAccuracy:true,timeout:2e4,maximumAge:3e4})};
-$('bPos').onclick=()=>{job++;status('');err('');$('start').hidden=false;$('bar').hidden=true};
+$('bPos').onclick=()=>{job++;pjob++;pwin=null;$('busy').hidden=true;camOff();status('');err('');$('start').hidden=false;$('bar').hidden=true};
 for(const [b,k] of [['bPeak','peak'],['bPass','pass'],['bOrt','ort']])$(b).onclick=()=>{show[k]=!show[k];$(b).setAttribute('aria-pressed',show[k]);layFov=0;dirty=true};
 {const p=store.get('hz.pos');if(p)$('iPos').value=p[0].toFixed(5)+', '+p[1].toFixed(5)}
 
@@ -375,14 +502,14 @@ const corr=store.get('hz.corr',{az:0,pitch:0});
 function shift(dx,dy){const r=view.roll*RAD,x=dx*Math.cos(r)+dy*Math.sin(r),y=-dx*Math.sin(r)+dy*Math.cos(r),k=ppd();
   if(sens.on){corr.az=wrap(corr.az-x/k);corr.pitch=clamp(corr.pitch+y/k,-30,30);store.set('hz.corr',corr);apply()}
   else{view.az=mod(view.az-x/k,360);view.pitch=clamp(view.pitch+y/k,-45,60)}dirty=true}
-function zoom(f){view.fov=clamp(view.fov*f,8,110);dirty=true}
+function zoom(f){if(cam.on){cam.zoom=clamp(cam.zoom/f,1,12);$('vid').style.transform=`scale(${cam.zoom})`}else view.fov=clamp(view.fov*f,2.5,110);dirty=true}
 cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId);ptr.set(e.pointerId,[e.clientX,e.clientY]);if(ptr.size===1)moved=0;pinch=0};
 cv.onpointermove=e=>{const o=ptr.get(e.pointerId);if(!o)return;const dx=e.clientX-o[0],dy=e.clientY-o[1];ptr.set(e.pointerId,[e.clientX,e.clientY]);moved+=Math.abs(dx)+Math.abs(dy);
   if(ptr.size===2){const [a,b]=[...ptr.values()],d=Math.hypot(a[0]-b[0],a[1]-b[1]);if(pinch)zoom(pinch/d);pinch=d}else if(ptr.size===1&&moved>6)shift(dx,dy)};
 cv.onpointerup=e=>{if(ptr.size===1&&moved<=6)tap(e.clientX,e.clientY);ptr.delete(e.pointerId);if(ptr.size)moved=99;pinch=0};
 cv.onpointercancel=e=>{ptr.delete(e.pointerId);pinch=0};
 cv.addEventListener('wheel',e=>{e.preventDefault();zoom(Math.exp(e.deltaY*.0012))},{passive:false});
-cv.onkeydown=e=>{const s=view.fov/12,k=ppd(),m={ArrowLeft:[s*k,0],ArrowRight:[-s*k,0],ArrowUp:[0,s*k/2],ArrowDown:[0,-s*k/2]}[e.key];if(m){e.preventDefault();shift(...m)}else if(e.key==='+')zoom(.8);else if(e.key==='-')zoom(1.25)};
+cv.onkeydown=e=>{const k=ppd(),s=W/k/8,m={ArrowLeft:[s*k,0],ArrowRight:[-s*k,0],ArrowUp:[0,s*k/2],ArrowDown:[0,-s*k/2]}[e.key];if(m){e.preventDefault();shift(...m)}else if(e.key==='+')zoom(.8);else if(e.key==='-')zoom(1.25)};
 function tap(x,y){let b=null,bd=32;for(const [a,c,p] of hits){const d=Math.hypot(a-x,c-y);if(d<bd){bd=d;b=p}}picked=b;dirty=true;
   if(!b)return;const T={peak:'Gipfel',pass:'Pass',ort:'Ortschaft'}[b.kind];
   note(`${b.name} · ${T}, ${b.e} m · ${fmtD(b.d)} entfernt · Richtung ${Math.round(b.az)}°`,'Schließen',()=>{picked=null;dirty=true})}
