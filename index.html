@@ -328,7 +328,7 @@ async function visible(s,list,my_){
     const sky=drawn>H-.12,e=p.ele||Math.round(h);
     let sc;
     if(p.kind==='peak')sc=(sky?2:0)+(e-s.eye)/900+(p.wiki?.7:0)-d/4e4+Math.max(0,drawn)*.12;
-    else if(p.kind==='pass')sc=2.2+(sky?1:0)+(p.wiki?.5:0)-d/2e4;
+    else if(p.kind==='pass')sc=3.7+(sky?1:0)+(p.wiki?.5:0)-d/2e4;
     else sc=({city:6,town:4,village:2,hamlet:0})[p.place]+Math.log10(p.pop+10)/2-d/3e4;
     out.push({...p,d,az,ang:drawn,e,sc});
   }
@@ -349,13 +349,13 @@ function buildEnv(){ // geglättete Oberkante des Horizonts
 }
 const envAt=az=>{const i=Math.floor(az),f=az-i;return env[mod(i,360)]*(1-f)+env[mod(i+1,360)]*f};
 function layout(){
-  layFov=ppd();labels=[];const k=ppd(),slots=[],boxes=[],full=360*k,gap=23;
+  layFov=ppd();labels=[];const k=ppd(),slots=[],boxes=[],full=360*k,gap=17,marks=[],rest=[];
   g.font='600 14px '+FONT;
   const near=(a,b)=>{const d=Math.abs(a-b)%full;return Math.min(d,full-d)};
   for(const p of pois){
     if(!show[p.kind])continue;const x=p.az*k;
     if(p.kind!=='ort'){
-      if(slots.some(s=>near(s,x)<gap))continue;slots.push(x);
+      if(slots.some(s=>near(s,x)<gap)){rest.push(p);continue}slots.push(x);marks.push([x,p.ang*k]);
       labels.push({p,top:envAt(p.az)});
     }else{
       const w=g.measureText(p.name).width+18,y=-p.ang*k;
@@ -363,6 +363,8 @@ function layout(){
       boxes.push({x,y,w});labels.push({p,w});
     }
   }
+  // Übrige Gipfel und Pässe ohne Platz für den Namen: kleine Pfeilspitze, Name beim Antippen
+  for(const p of rest){const x=p.az*k,y=p.ang*k;if(marks.some(m=>near(m[0],x)<9&&Math.abs(m[1]-y)<12))continue;marks.push([x,y]);labels.push({p,mini:1})}
 }
 function draw(){
   dirty=false;if(!S)return;
@@ -401,16 +403,17 @@ function draw(){
   }
   // Gipfel und Pässe: Führungslinie und schräge Schrift
   for(const l of labels){if(l.p.kind==='ort')continue;const p=l.p,[x,y]=pos(p.az,p.ang);if(x<-R-60||x>R)continue;
-    const yt=Math.min(pos(p.az,l.top)[1]-26,y-22),col=p.kind==='pass'?'#a3261c':'#14263a';
-    g.strokeStyle=col;g.globalAlpha=.65;g.lineWidth=1;g.beginPath();g.moveTo(x,y-3);g.lineTo(x,yt);g.stroke();g.globalAlpha=1;
-    g.fillStyle=col;g.beginPath();
-    if(p.kind==='pass'){g.moveTo(x-5,y-5);g.lineTo(x+5,y-5);g.lineTo(x,y+3)}else{g.moveTo(x-5,y+4);g.lineTo(x+5,y+4);g.lineTo(x,y-5)}
-    g.closePath();g.fill();
-    g.save();g.translate(x+2,yt-2);g.rotate(-58*RAD);g.font='600 14px '+FONT;halo(p.name,0,0,col);
-    const w=g.measureText(p.name).width;g.font='400 12px '+FONT;halo(p.e+' m',w+6,0,col);g.restore();
-    hits.push([...scr(x,y),p],[...scr(x+20,yt-34),p],[...scr(x+38,yt-62),p]);
+    const col=p.kind==='pass'?'#a3261c':'#14263a',tip=y-4,s=l.mini?3.5:5.5,hh=l.mini?6:9; // Pfeilspitze knapp über dem Gelände
+    g.beginPath();g.moveTo(x-s,tip-hh);g.lineTo(x+s,tip-hh);g.lineTo(x,tip);g.closePath();
+    g.strokeStyle='#fdfefee6';g.lineWidth=2.5;g.stroke();g.fillStyle=col;g.fill();
+    if(l.mini){hits.push([...scr(x,tip-3),p]);continue}
+    const yt=Math.min(pos(p.az,l.top)[1]-28,y-28);
+    g.strokeStyle=col;g.globalAlpha=.65;g.lineWidth=1;g.beginPath();g.moveTo(x,tip-hh);g.lineTo(x,yt);g.stroke();g.globalAlpha=1;
+    g.save();g.translate(x+2,yt-2);g.rotate(-68*RAD);g.font='600 13px '+FONT;halo(p.name,0,0,col);
+    const w=g.measureText(p.name).width;g.font='400 11px '+FONT;halo(p.e+' m',w+6,0,col);g.restore();
+    hits.push([...scr(x,y),p],[...scr(x+14,yt-34),p],[...scr(x+27,yt-66),p]);
   }
-  if(picked&&show[picked.kind]){const [x,y]=pos(picked.az,picked.ang);g.strokeStyle='#e08a00';g.lineWidth=3;g.beginPath();g.arc(x,y,11,0,7);g.stroke()}
+  if(picked&&show[picked.kind]){const [x,y]=pos(picked.az,picked.ang);g.strokeStyle='#e08a00';g.lineWidth=3;g.beginPath();g.arc(x,y-8,12,0,7);g.stroke()}
   g.restore();
   // Himmelsrichtungen
   const by=H-barH-24;g.fillStyle='#fdfefed9';g.fillRect(0,by-13,W,26);g.fillStyle='#14263a';g.textAlign='center';g.textBaseline='middle';
@@ -480,7 +483,7 @@ async function names(my_){
   let raw;try{raw=await loadNames(S)}catch(e){if(job===my_)note(`Die Namen konnten nicht geladen werden (${e.message}).`,'Erneut versuchen',()=>names(my_));return}
   if(job!==my_)return;const v=await visible(S,raw,my_);if(!v)return;
   pois=v;layFov=0;dirty=true;patch=null;const c=k=>v.filter(p=>p.kind===k).length;
-  note(`Sichtbar: ${c('peak')} Gipfel, ${c('pass')} Pässe, ${c('ort')} Orte. Zum Aufdecken weiterer Namen bitte heranzoomen.`+(S.bad?` ${S.bad} Höhenkacheln fehlen, das Panorama kann dort lückenhaft sein.`:''),'Schließen');
+  note(`Sichtbar: ${c('peak')} Gipfel, ${c('pass')} Pässe, ${c('ort')} Orte. Kleine Pfeile: Name beim Antippen oder Heranzoomen.`+(S.bad?` ${S.bad} Höhenkacheln fehlen, das Panorama kann dort lückenhaft sein.`:''),'Schließen');
 }
 const err=t=>$('err').textContent=t;
 $('f').onsubmit=e=>{e.preventDefault();const m=$('iPos').value.trim().match(/^(-?\d+(?:[.,]\d+)?)\s*°?\s*[,; ]\s*(-?\d+(?:[.,]\d+)?)\s*°?$/);
