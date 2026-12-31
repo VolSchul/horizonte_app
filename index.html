@@ -11,7 +11,8 @@ html,body{margin:0;height:100%;overflow:hidden;touch-action:none;-webkit-user-se
 video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;background:#000}
 .sheet{position:fixed;left:10px;right:10px;top:calc(30px + env(safe-area-inset-top));margin:auto;max-width:460px;max-height:70vh;overflow:auto;background:#fdfefef2;border-radius:12px;padding:10px 14px;box-shadow:0 1px 8px #14263a55}
 #opt label{margin:6px 0 0;font-weight:500;font-size:15px}#opt input[type=range]{min-height:32px;padding:0;border:0;background:none;accent-color:var(--act)}
-#opt .row{display:flex;flex-wrap:wrap;gap:2px 16px}#opt .row label{display:flex;align-items:center;gap:6px;min-height:40px;margin:0}#opt #bCorr,#opt #bMore{background:#dde6ec;min-height:38px;padding:4px 12px;font-size:14px;margin-top:4px}#info{font-size:14px;margin:10px 0 0}#opt [type=checkbox]{width:22px;min-height:22px;height:22px;margin:0;accent-color:var(--act)}
+#opt .row{display:flex;flex-wrap:wrap;gap:2px 16px}#opt .row label{display:flex;align-items:center;gap:6px;min-height:40px;margin:0}#cal p{margin:4px 0 8px;font-size:14px;line-height:1.35}#cal button{background:#dde6ec;min-height:40px;margin-right:8px}#cal #bCalOk{background:var(--act);color:#fff;font-weight:600}
+#opt #bCal,#opt #bCorr,#opt #bMore{background:#dde6ec;min-height:38px;padding:4px 12px;font-size:14px;margin-top:4px}#info{font-size:14px;margin:10px 0 0}#opt [type=checkbox]{width:22px;min-height:22px;height:22px;margin:0;accent-color:var(--act)}
 #find label{margin:0 0 4px}.q{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}.q button{background:#dde6ec}
 #res button{display:block;width:100%;text-align:left;background:none;border-radius:0;border-top:1px solid #c9d5dd;padding:8px 2px}#res small{margin:0;color:#44566a}#res p{margin:10px 0 4px;font-size:14px}
 #goal{display:flex;align-items:center;justify-content:space-between;gap:10px}#goal b,#goal span,#goal em{display:block}#goal span{font-size:14px}#goal em{font-style:normal;font-weight:600;color:#a34f00}#goal button{background:#dde6ec}
@@ -22,7 +23,7 @@ button{min-height:44px;border:0;border-radius:10px;background:var(--paper);paddi
 button:focus-visible,input:focus-visible,select:focus-visible,canvas:focus-visible{outline:3px solid #e08a00;outline-offset:-3px}
 [hidden]{display:none!important}
 #start,.sheet{touch-action:pan-y}input{-webkit-user-select:text;user-select:text}
-#bar{position:fixed;left:0;right:0;bottom:0;padding:5px 6px calc(5px + env(safe-area-inset-bottom)*.6);display:flex;gap:4px;flex-wrap:wrap;justify-content:center}
+#bar{position:fixed;left:0;right:0;bottom:0;padding:5px calc(6px + env(safe-area-inset-right)) calc(5px + env(safe-area-inset-bottom)*.6) calc(6px + env(safe-area-inset-left));display:flex;gap:4px;flex-wrap:wrap;justify-content:center}
 #bar button{min-height:36px;padding:4px 7px;font-size:13px;font-weight:500;border-radius:9px;background:#fdfefed9;box-shadow:0 1px 3px #14263a44}
 #bar #bSens.on,#bar #bCam.on,#bar #bFind.on{background:var(--act);color:#fff}
 #msg{position:fixed;left:10px;right:10px;bottom:calc(66px + env(safe-area-inset-bottom));margin:auto;max-width:460px;background:var(--paper);border-radius:10px;padding:10px 14px;box-shadow:0 1px 6px #14263a55}
@@ -54,7 +55,7 @@ a{color:var(--act)}
   <label for="nPoi">Anzahl POI: <span></span></label><input type="range" id="nPoi" min="1" max="5">
   <div class="row"><label><input type="checkbox" id="cNear"> Auch knapp verdeckte Orte und POI bis 25 km</label><label><input type="checkbox" id="cMini"> Kleine Markierungen ohne Namen zeigen</label></div>
   <div id="cam" hidden><label for="iCam">Kamerawinkel: <span id="oCam"></span> (anpassen, bis die Abstände der Berge stimmen)</label><input id="iCam" type="range" min="40" max="100" step="0.5"></div>
-  <div id="corr"><label>Kompassabgleich: <span id="oCorr"></span></label><button id="bCorr">Abgleich zurücksetzen</button></div>
+  <div id="corr"><label>Kompasskorrektur: <span id="oCorr"></span></label><button id="bCal">Kompass abgleichen</button> <button id="bCorr">Zurücksetzen</button></div>
   <p id="info"></p>
   <button id="bMore" hidden>Orte und POI erneut laden</button>
   <button class="main" id="bOptX">Fertig</button>
@@ -64,6 +65,7 @@ a{color:var(--act)}
   <div class="q"><input id="iQ" autocomplete="off" autocapitalize="words" enterkeyhint="search" placeholder="z. B. Zugspitze"><button type="button" id="bFindX">Schließen</button></div></form>
   <div id="res"></div>
 </div>
+<div id="cal" class="sheet" hidden><b>Kompass abgleichen</b><p></p><div><button id="bCalOk" hidden>Übernehmen</button><button id="bCalX">Fertig</button></div></div>
 <div id="goal" class="sheet" hidden><div><b></b><span></span><em></em></div><button id="bGoalX">Beenden</button></div>
 <div id="msg" role="status" hidden></div>
 <div id="bar" hidden>
@@ -109,7 +111,7 @@ let job=0;           // laufende Berechnung
 let pois=[],labels=[];
 const view={az:180,pitch:2,roll:0,fov:55};
 const opt=Object.assign({peak:true,pass:true,ort:true,poi:true,mini:false,near:true,nPeak:4,nOrt:4,nPoi:4},store.get('hz.opt',{})),show=opt;
-let rawAll=[],goal=null;
+let rawAll=[],goal=null,cal=false;
 let picked=null;
 
 // ---------- Zwischenspeicher (IndexedDB) ----------
@@ -522,7 +524,8 @@ function draw(){
   if(picked&&show[picked.kind]){const [x,y]=pos(picked.az,picked.ang);g.strokeStyle='#e08a00';g.lineWidth=3;g.beginPath();g.arc(x,picked.kind==='ort'||picked.kind==='poi'?y:y-8,12,0,7);g.stroke()}
   if(goal)drawGoal(pos);
   g.restore();
-  if(goal)guide(pos,rr,cx,cy);
+  if(goal&&!cal)guide(pos,rr,cx,cy);
+  if(cal)for(const [c,w] of [['#fff',5],['#d40000',2]]){g.strokeStyle=c;g.lineWidth=w;g.beginPath();g.arc(cx,cy,9,0,7);for(const [a,b] of [[1,0],[-1,0],[0,1],[0,-1]]){g.moveTo(cx+a*9,cy+b*9);g.lineTo(cx+a*30,cy+b*30)}g.stroke()}
   // Himmelsrichtungen
   const by=H-barH-11;g.fillStyle='#fdfefebf';g.fillRect(0,by-10,W,20);g.fillStyle='#14263a';g.textAlign='center';g.textBaseline='middle';
   const N={0:'N',45:'NO',90:'O',135:'SO',180:'S',225:'SW',270:'W',315:'NW'};
@@ -556,7 +559,7 @@ async function camOn(){
   if(cam.stream!==st)return;
   st.getVideoTracks()[0].onended=()=>{if(cam.stream===st)camOff()};
   cam.on=true;cam.zoom=1;v.style.transform='';$('cam').hidden=false;$('bCam').classList.add('on');$('bCam').setAttribute('aria-pressed',true);layFov=0;dirty=true;
-  if(!store.get('hz.camhint')){store.set('hz.camhint',1);note('Ziehen Sie die gelbe Linie auf den tatsächlichen Horizont. Passen die Abstände zwischen den Bergen nicht, verändern Sie unter „Anzeige“ den Kamerawinkel. Beides bleibt gespeichert.','Verstanden')}
+  if(!store.get('hz.camhint2')){store.set('hz.camhint2',1);note('Liegt die gelbe Linie neben dem echten Horizont? Tippen Sie einen Gipfel an, den Sie sicher erkennen, und wählen Sie „Kompass hier abgleichen“. Passen nur die Abstände der Berge nicht, verändern Sie unter „Anzeige“ den Kamerawinkel.','Verstanden')}
 }
 $('bCam').onclick=()=>cam.on?camOff():camOn();
 $('vid').addEventListener('resize',()=>{layFov=0;dirty=true});
@@ -565,7 +568,7 @@ function resize(){W=cv.clientWidth||innerWidth;H=cv.clientHeight||innerHeight;DP
 addEventListener('resize',resize);
 for(const e of ['gesturestart','gesturechange','gestureend','dblclick'])document.addEventListener(e,x=>x.preventDefault(),{passive:false});
 document.addEventListener('touchmove',e=>{if(e.touches.length>1)e.preventDefault()},{passive:false});
-(function loop(){if(dirty)draw();requestAnimationFrame(loop)})();
+(function loop(){if(cv.clientWidth&&(cv.clientWidth!==W||cv.clientHeight!==H))resize();if(dirty)draw();requestAnimationFrame(loop)})();
 
 // ---------- Meldungen ----------
 function status(t,f){const m=$('msg');m.hidden=!t;if(!t)return;
@@ -618,11 +621,11 @@ $('bGps').onclick=()=>{sensors(true);
   err('Standort wird ermittelt …');
   navigator.geolocation.getCurrentPosition(p=>{err('');$('iPos').value=p.coords.latitude.toFixed(5)+', '+p.coords.longitude.toFixed(5);go(p.coords.latitude,p.coords.longitude)},
     e=>err(e.code===1?'Der Standortzugriff wurde nicht erlaubt. Er setzt außerdem eine https-Adresse voraus. Sie können stattdessen Koordinaten eingeben.':'Der Standort konnte nicht ermittelt werden. Bitte geben Sie Koordinaten ein.'),{enableHighAccuracy:true,timeout:2e4,maximumAge:3e4})};
-$('bPos').onclick=()=>{job++;pjob++;pwin=null;$('busy').hidden=true;camOff();sheet(null);endGoal();status('');err('');$('start').hidden=false;$('bar').hidden=true};
+$('bPos').onclick=()=>{job++;pjob++;pwin=null;$('busy').hidden=true;camOff();cal=false;sheet(null);endGoal();status('');err('');$('start').hidden=false;$('bar').hidden=true};
 const saveOpt=()=>{store.set('hz.opt',opt);layFov=0;dirty=true};
 for(const [b,k] of [['cPeak','peak'],['cPass','pass'],['cOrt','ort'],['cPoi','poi'],['cMini','mini'],['cNear','near']]){$(b).checked=opt[k];$(b).onchange=e=>{opt[k]=e.target.checked;saveOpt()}}
 for(const k of ['nPeak','nOrt','nPoi']){const i=$(k),o=i.previousElementSibling.querySelector('span'),w=()=>o.textContent=['sehr wenige','wenige','mittel','viele','so viele wie möglich'][opt[k]-1];i.value=opt[k];w();i.oninput=()=>{opt[k]=+i.value;w();saveOpt()}}
-function sheet(id){for(const s of ['opt','find'])$(s).hidden=s!==id;$('bOpt').setAttribute('aria-expanded',id==='opt');$('goal').hidden=!goal||!!id}
+function sheet(id){for(const s of ['opt','find'])$(s).hidden=s!==id;$('bOpt').setAttribute('aria-expanded',id==='opt');$('goal').hidden=!goal||!!id||cal;$('cal').hidden=!cal||!!id}
 $('bOpt').onclick=()=>sheet($('opt').hidden?'opt':null);$('bOptX').onclick=()=>sheet(null);
 $('bFind').onclick=()=>{if(!$('find').hidden)return sheet(null);sheet('find');$('iQ').focus();$('iQ').select();search()};$('bFindX').onclick=()=>sheet(null);
 
@@ -704,7 +707,20 @@ const ptr=new Map();let moved=0,pinch=0,multi=false,undo=null;
 const corr=store.get('hz.corr2',{az:0,pitch:0});
 const corrTxt=()=>$('oCorr').textContent=`${corr.az.toFixed(1).replace('.',',')}° seitlich, ${corr.pitch.toFixed(1).replace('.',',')}° in der Höhe`;
 $('bCorr').onclick=()=>{corr.az=corr.pitch=0;store.set('hz.corr2',corr);corrTxt();sens.off=null;if(sens.on)apply();dirty=true};corrTxt();
+let hinted=false;
+function calText(){const p=picked||goal,b=$('cal').querySelector('p');$('bCalOk').hidden=!p||!sens.on;
+  b.textContent=!sens.on?'Der Kompass ist nicht aktiv, ein Abgleich ist daher nicht möglich.':p?`Bezugspunkt: ${p.name}. Richten Sie das Fadenkreuz genau auf den echten Punkt in der Landschaft und tippen Sie auf „Übernehmen“. Zur Feinkorrektur können Sie das Bild ziehen.`
+    :'Tippen Sie einen Gipfel oder Ort an, den Sie in der Landschaft sicher erkennen. Er dient als Bezugspunkt. Je weiter er entfernt ist, desto genauer.'}
+async function startCal(p){
+  if(p)picked=p;else if(!goal)picked=null;cal=true;status('');sheet(null);calText();dirty=true;
+  if(!cam.on)await camOn();if(!sens.on)await sensors(true);calText();
+}
+function endCal(){if(!cal)return;cal=false;picked=null;store.set('hz.corr2',corr);corrTxt();sheet(null);dirty=true}
+$('bCal').onclick=()=>startCal();$('bCalX').onclick=endCal;
+$('bCalOk').onclick=()=>{const p=picked||goal;if(!p||!sens.has)return;corr.az=wrap(p.az-sens.az);corr.pitch=clamp(p.ang-sens.pitch,-30,30);store.set('hz.corr2',corr);corrTxt();apply();
+  $('cal').querySelector('p').textContent=`Übernommen: ${p.name} liegt jetzt im Fadenkreuz. Prüfen Sie am besten einen zweiten Punkt in anderer Richtung und tippen Sie dann auf „Fertig“.`};
 function shift(dx,dy){const r=view.roll*RAD,x=dx*Math.cos(r)+dy*Math.sin(r),y=-dx*Math.sin(r)+dy*Math.cos(r),k=ppd();
+  if(sens.on&&!cal){if(!hinted&&$('msg').hidden){hinted=true;note('Bei eingeschaltetem Kompass folgt das Bild dem Handy. Stimmt die Richtung nicht, wählen Sie „Anzeige“ und „Kompass abgleichen“. Zum freien Verschieben schalten Sie den Kompass aus.','Verstanden')}return}
   if(sens.on){corr.az=wrap(corr.az-x/k);corr.pitch=clamp(corr.pitch+y/k,-30,30);apply()}
   else{view.az=mod(view.az-x/k,360);view.pitch=clamp(view.pitch+y/k,-45,60)}dirty=true}
 function zoom(f,x,y){if(cam.on){cam.zoom=clamp(cam.zoom/f,1,40);$('vid').style.transform=`scale(${cam.zoom})`}else{
@@ -719,14 +735,15 @@ cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId);ptr.set(e.pointerId,[e.cl
 cv.onpointermove=e=>{const o=ptr.get(e.pointerId);if(!o)return;const dx=e.clientX-o[0],dy=e.clientY-o[1];ptr.set(e.pointerId,[e.clientX,e.clientY]);moved+=Math.abs(dx)+Math.abs(dy);
   if(ptr.size===2){const [a,b]=[...ptr.values()],d=Math.hypot(a[0]-b[0],a[1]-b[1]);if(pinch&&d>0)zoom(pinch/d,(a[0]+b[0])/2,(a[1]+b[1])/2);pinch=d}
   else if(!multi&&moved>8)shift(dx,dy)};
-const lift=e=>{if(!ptr.delete(e.pointerId))return;pinch=0;if(!ptr.size&&!multi&&sens.on&&moved>8){store.set('hz.corr2',corr);corrTxt()}};
+const lift=e=>{if(!ptr.delete(e.pointerId))return;pinch=0;if(!ptr.size&&!multi&&cal&&sens.on&&moved>8){store.set('hz.corr2',corr);corrTxt()}};
 cv.onpointerup=e=>{const tp=ptr.size===1&&!multi&&moved<=8;lift(e);if(tp)tap(e.clientX,e.clientY)};
 cv.onpointercancel=lift;
 cv.addEventListener('wheel',e=>{e.preventDefault();zoom(Math.exp(e.deltaY*.0012),e.clientX,e.clientY)},{passive:false});
 cv.onkeydown=e=>{const k=ppd(),s=W/k/8,m={ArrowLeft:[s*k,0],ArrowRight:[-s*k,0],ArrowUp:[0,s*k/2],ArrowDown:[0,-s*k/2]}[e.key];if(m){e.preventDefault();shift(...m)}else if(e.key==='+')zoom(.8);else if(e.key==='-')zoom(1.25)};
 function tap(x,y){let b=null,bd=32;for(const [a,c,p] of hits){const d=Math.hypot(a-x,c-y);if(d<bd){bd=d;b=p}}picked=b;dirty=true;
-  if(!b)return;const T=b.typ?TYP[b.typ][0]:{peak:'Gipfel',pass:'Pass',ort:'Ortschaft'}[b.kind];
-  note(`${b.name} · ${T}, ${b.e} m · ${fmtD(b.d)} entfernt · Richtung ${Math.round(b.az)}°${b.hid?' · vom Gelände knapp verdeckt':''}`,'Schließen',()=>{picked=null;dirty=true})}
+  if(cal){calText();return}if(!b)return;const T=b.typ?TYP[b.typ][0]:{peak:'Gipfel',pass:'Pass',ort:'Ortschaft'}[b.kind];
+  note(`${b.name} · ${T}, ${b.e} m · ${fmtD(b.d)} entfernt · Richtung ${Math.round(b.az)}°${b.hid?' · vom Gelände knapp verdeckt':''}`,'Schließen',()=>{picked=null;dirty=true});
+  if(sens.on){const a=document.createElement('button');a.textContent='Kompass hier abgleichen';a.style.marginLeft='8px';a.onclick=()=>startCal(b);$('msg').append(a)}}
 
 // ---------- Lagesensoren ----------
 // Missweisung 2027 (WMM2025) in Zehntelgrad: 35..70° N, -10..30° O, Schrittweite 5°
@@ -746,9 +763,18 @@ function orient(e){
   if(ios){ // iOS: alpha hat keinen festen Nordbezug, daher am Kompass ausrichten
     if(e.webkitCompassHeading<0||(e.webkitCompassAccuracy<0&&sens.off!=null))return;
     // Der Kompasswert folgt der Geräteoberkante. Bei senkrecht gehaltenem Gerät kann er um 180° umschlagen und wird dann nur vorsichtig genutzt.
-    const flat=cb>.35,ref=flat?Math.atan2(-cb*sa,ca*cb)/RAD:az;let o=wrap(e.webkitCompassHeading-ref);
-    if(sens.off==null||(sens.prov&&flat)){sens.off=o;sens.prov=!flat}
-    else{let q=wrap(o-sens.off);if(!flat&&Math.abs(q)>90)q=wrap(q+180);if(flat||Math.abs(q)<40)sens.off=wrap(sens.off+q*(flat?.04:.004))}
+    const flat=cb>.35,ref=flat?Math.atan2(-cb*sa,ca*cb)/RAD:az,o=wrap(e.webkitCompassHeading-ref);
+    if(sens.off==null){sens.off=o;sens.n=1;sens.dev=0;sens.devT=0;sens.prov=!flat}
+    else{
+      let q=wrap(o-sens.off);
+      if(sens.prov&&flat){sens.prov=false;if(Math.abs(q)>90){sens.off=o;sens.n=1;q=0}}  // Start in senkrechter Haltung war um 180° mehrdeutig
+      if(!flat&&Math.abs(q)>90)q=wrap(q+180);
+      if(sens.n<60){sens.n++;sens.off=wrap(sens.off+q/sens.n)}                          // etwa die erste Sekunde: Mittelwert
+      else{ // Danach bleibt der Bezug fest. Neu gemittelt wird nur bei anhaltend großer Abweichung und nie im Zoom oder beim Abgleich.
+        sens.dev+=(q-sens.dev)*.01;
+        if(Math.abs(sens.dev)<12||cal||W/ppd()<25)sens.devT=0;else if(!sens.devT)sens.devT=Date.now();else if(Date.now()-sens.devT>6000){sens.n=10;sens.dev=0;sens.devT=0}
+      }
+    }
     az+=sens.off;
   }
   const so=(screen.orientation&&screen.orientation.angle)??window.orientation??0;
@@ -772,7 +798,7 @@ setInterval(()=>{if(sens.on&&!document.hidden&&Date.now()-sens.t>3000){sens.t=Da
 function stop(){sens.on=false;removeEventListener('deviceorientationabsolute',orient);removeEventListener('deviceorientation',orient);view.roll=0;setBtn();dirty=true}
 function setBtn(){$('bSens').classList.toggle('on',sens.on);$('bSens').setAttribute('aria-pressed',sens.on)}
 $('bSens').onclick=async()=>{if(sens.on)return stop();await sensors(false);
-  if(sens.on&&!store.get('hz.hint')&&$('msg').hidden){store.set('hz.hint',1);note('Weicht der Kompass ab? Ziehen Sie das Panorama auf die tatsächliche Horizontlinie. Die Korrektur bleibt gespeichert.','Verstanden')}};
+  if(sens.on&&!store.get('hz.hint')&&$('msg').hidden){store.set('hz.hint',1);note('Weicht der Kompass ab? Tippen Sie einen Gipfel an, den Sie sicher erkennen, und wählen Sie „Kompass hier abgleichen“.','Verstanden')}};
 resize();
 </script>
 </body>
