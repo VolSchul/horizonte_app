@@ -7,11 +7,11 @@
 <style>
 :root{color-scheme:light;--ink:#14263a;--paper:#fdfefe;--pass:#a3261c;--ort:#14263a;--act:#0f5c8c}
 *{box-sizing:border-box}
-html,body{margin:0;height:100%;overflow:hidden;background:#cfe3f1;color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+html,body{margin:0;height:100%;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-text-size-adjust:100%;background:#cfe3f1;color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;background:#000}
 .sheet{position:fixed;left:10px;right:10px;top:calc(30px + env(safe-area-inset-top));margin:auto;max-width:460px;max-height:70vh;overflow:auto;background:#fdfefef2;border-radius:12px;padding:10px 14px;box-shadow:0 1px 8px #14263a55}
 #opt label{margin:6px 0 0;font-weight:500;font-size:15px}#opt input[type=range]{min-height:32px;padding:0;border:0;background:none;accent-color:var(--act)}
-#opt .row{display:flex;flex-wrap:wrap;gap:2px 16px}#opt .row label{display:flex;align-items:center;gap:6px;min-height:40px;margin:0}#opt [type=checkbox]{width:22px;min-height:22px;height:22px;margin:0;accent-color:var(--act)}
+#opt .row{display:flex;flex-wrap:wrap;gap:2px 16px}#opt .row label{display:flex;align-items:center;gap:6px;min-height:40px;margin:0}#opt #bCorr,#opt #bMore{background:#dde6ec;min-height:38px;padding:4px 12px;font-size:14px;margin-top:4px}#info{font-size:14px;margin:10px 0 0}#opt [type=checkbox]{width:22px;min-height:22px;height:22px;margin:0;accent-color:var(--act)}
 #find label{margin:0 0 4px}.q{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}.q button{background:#dde6ec}
 #res button{display:block;width:100%;text-align:left;background:none;border-radius:0;border-top:1px solid #c9d5dd;padding:8px 2px}#res small{margin:0;color:#44566a}#res p{margin:10px 0 4px;font-size:14px}
 #goal{display:flex;align-items:center;justify-content:space-between;gap:10px}#goal b,#goal span,#goal em{display:block}#goal span{font-size:14px}#goal em{font-style:normal;font-weight:600;color:#a34f00}#goal button{background:#dde6ec}
@@ -21,6 +21,7 @@ button,input,select{font:inherit;color:inherit}
 button{min-height:44px;border:0;border-radius:10px;background:var(--paper);padding:8px 14px;cursor:pointer}
 button:focus-visible,input:focus-visible,select:focus-visible,canvas:focus-visible{outline:3px solid #e08a00;outline-offset:-3px}
 [hidden]{display:none!important}
+#start,.sheet{touch-action:pan-y}input{-webkit-user-select:text;user-select:text}
 #bar{position:fixed;left:0;right:0;bottom:0;padding:5px 6px calc(5px + env(safe-area-inset-bottom)*.6);display:flex;gap:4px;flex-wrap:wrap;justify-content:center}
 #bar button{min-height:36px;padding:4px 7px;font-size:13px;font-weight:500;border-radius:9px;background:#fdfefed9;box-shadow:0 1px 3px #14263a44}
 #bar #bSens.on,#bar #bCam.on,#bar #bFind.on{background:var(--act);color:#fff}
@@ -51,8 +52,11 @@ a{color:var(--act)}
   <label for="nPeak">Anzahl Gipfel und Pässe: <span></span></label><input type="range" id="nPeak" min="1" max="5">
   <label for="nOrt">Anzahl Orte: <span></span></label><input type="range" id="nOrt" min="1" max="5">
   <label for="nPoi">Anzahl POI: <span></span></label><input type="range" id="nPoi" min="1" max="5">
-  <div class="row"><label><input type="checkbox" id="cMini"> Kleine Markierungen ohne Namen zeigen</label></div>
+  <div class="row"><label><input type="checkbox" id="cNear"> Auch knapp verdeckte Orte und POI bis 25 km</label><label><input type="checkbox" id="cMini"> Kleine Markierungen ohne Namen zeigen</label></div>
   <div id="cam" hidden><label for="iCam">Kamerawinkel: <span id="oCam"></span> (anpassen, bis die Abstände der Berge stimmen)</label><input id="iCam" type="range" min="40" max="100" step="0.5"></div>
+  <div id="corr"><label>Kompassabgleich: <span id="oCorr"></span></label><button id="bCorr">Abgleich zurücksetzen</button></div>
+  <p id="info"></p>
+  <button id="bMore" hidden>Orte und POI erneut laden</button>
   <button class="main" id="bOptX">Fertig</button>
 </div>
 <div id="find" class="sheet" hidden>
@@ -104,7 +108,7 @@ let S=null;          // Standort {lat,lon,eye,R}
 let job=0;           // laufende Berechnung
 let pois=[],labels=[];
 const view={az:180,pitch:2,roll:0,fov:55};
-const opt=Object.assign({peak:true,pass:true,ort:true,poi:true,mini:false,nPeak:4,nOrt:4,nPoi:3},store.get('hz.opt',{})),show=opt;
+const opt=Object.assign({peak:true,pass:true,ort:true,poi:true,mini:false,near:true,nPeak:4,nOrt:4,nPoi:4},store.get('hz.opt',{})),show=opt;
 let rawAll=[],goal=null;
 let picked=null;
 
@@ -232,7 +236,7 @@ async function strip(s,o,alive,prog){
     if(rows){const x=i%BLK,w=img.width,D=img.data;
       for(let y=Math.floor(T);y<rows;y++){const j=y*4,al=B[j+3],m=(y*w+x)*4;if(al>0){D[m]=B[j]/al;D[m+1]=B[j+1]/al;D[m+2]=B[j+2]/al;D[m+3]=al*255}}
       if(x===w-1)ctx.putImageData(img,i-x,0)}
-    if(performance.now()-t>14){prog&&prog(i/cols);await tick();if(!alive())return null;t=performance.now()}
+    if(performance.now()-t>(sens.on?8:14)){prog&&prog(i/cols);await tick();if(!alive())return null;t=performance.now()}
   }
   return {hor:H_,edges};
 }
@@ -246,7 +250,7 @@ async function render(s,my_){
   return true;
 }
 // ---------- Sichtbarer Ausschnitt in voller Pixelauflösung ----------
-let patch=null,pjob=0,pwin=null,lastK=0;
+let patch=null,pjob=0,pwin=null,lastK=0,lastAz=0,lastP=0,layT=0;
 const tierNow=()=>{const w=W/ppd();return w<3?3:w<9?2:w<24?1:0};
 function covers(p){
   if(!p)return false;const k=ppd(),vw=W/k,vh=H/k;
@@ -256,10 +260,12 @@ function covers(p){
 setInterval(()=>{
   if(!S||ready<CH||!W||document.hidden)return;
   const k=ppd();if(k!==lastK){lastK=k;return}          // warten, bis der Zoom ruht
+  const mv=Math.hypot(wrap(view.az-lastAz),view.pitch-lastP);lastAz=view.az;lastP=view.pitch;
   if(covers(pwin)||(!pwin&&covers(patch)))return;
+  if(mv>W/k*.12)return;                               // während schneller Drehung nicht neu rechnen
   const vw=W/k,vh=H/k,top=Math.min(view.pitch+vh*.75,horMax+1.5),bot=Math.max(view.pitch-vh*.7,BOT),res=1/(k*DPR);
   if(!cam.on&&top-bot<=res)return;
-  detail({azc:view.az,w:Math.min(vw*1.5,200),top,h:top-bot,res,tier:tierNow(),cam:cam.on});
+  detail({azc:view.az,w:Math.min(vw*(sens.on?1.8:1.5),200),top,h:top-bot,res,tier:tierNow(),cam:cam.on});
 },110);
 async function detail(w){
   const my_=++pjob,j0=job,s=S,alive=()=>pjob===my_&&job===j0;pwin=w;
@@ -318,25 +324,32 @@ const conv=n=>{const t=n.tags;return{lat:n.lat,lon:n.lon,name:t['name:de']||t.na
   kind:t.place?'ort':(t.mountain_pass==='yes'||t.natural==='saddle')?'pass':'peak',place:t.place||'',pop:parseInt(t.population)||0,wiki:!!(t.wikipedia||t.wikidata)}};
 // Markante Punkte: Art -> [Bezeichnung, Grundwert für die Auswahl, angenommene Höhe in m]
 const TYP={castle:['Burg oder Schloss',3.6,15],ruins:['Ruine',2.8,8],monastery:['Kloster',3.2,20],fort:['Festung',3,10],monument:['Denkmal',2.4,12],tower:['Turm',3.3,30],
-  hut:['Hütte',3,7],church:['Kirche oder Kapelle',1.5,20],lake:['See',3.2,0],lift:['Seilbahnstation',2.2,8],dam:['Talsperre',2.8,3],view:['Aussichtspunkt',1.6,2],other:['Ort in OpenStreetMap',1,8]};
+  hut:['Hütte',3,7],church:['Kirche oder Kapelle',1.5,20],lake:['See',3.2,0],lift:['Seilbahnstation',2.2,8],dam:['Talsperre',2.8,3],view:['Aussichtspunkt',1.6,2],sight:['Sehenswürdigkeit',2.3,12],museum:['Museum',1.8,12],mast:['Wasserturm, Schornstein oder Mast',2.6,35],rail:['Bahnhof',1.7,8],air:['Flugplatz',2.6,5],stadium:['Stadion',2.4,20],rock:['Fels oder Höhle',1.6,3],mill:['Mühle',1.6,12],other:['Ort in OpenStreetMap',1,8]};
 function convX(n){
   const t=n.tags||{};if(!t.name)return null;let lat=n.lat,lon=n.lon,size=0;
   if(n.bounds){const b=n.bounds;lat=(b.minlat+b.maxlat)/2;lon=(b.minlon+b.maxlon)/2;size=Math.hypot(b.maxlat-b.minlat,(b.maxlon-b.minlon)*Math.cos(lat*RAD))*111195}
   if(lat==null)return null;
   if(t.place)return conv({lat,lon,tags:t});
-  const typ=t.natural==='water'?'lake':t.tourism==='alpine_hut'?'hut':t.historic in TYP?t.historic:/tower|lighthouse|observatory/.test(t.man_made||'')?'tower':
-    t.amenity==='place_of_worship'?'church':t.aerialway?'lift':t.waterway==='dam'?'dam':t.tourism==='viewpoint'?'view':null;
+  const typ=t.natural==='water'?'lake':t.tourism==='alpine_hut'?'hut':t.historic in TYP?t.historic:/^(tower|communications_tower|lighthouse|observatory)$/.test(t.man_made||'')?'tower':
+    t.amenity==='place_of_worship'?'church':t.aerialway?'lift':t.waterway==='dam'?'dam':t.tourism==='viewpoint'?'view':t.leisure==='stadium'?'stadium':t.aeroway?'air':t.railway?'rail':/windmill|watermill/.test(t.man_made||'')?'mill':/water_tower|chimney|mast/.test(t.man_made||'')?'mast':t.tourism==='museum'?'museum':t.tourism?'sight':/cliff|rock|cave_entrance|stone/.test(t.natural||'')?'rock':null;
   if(!typ||(typ==='lake'&&(size<250||/river|canal|stream|wastewater|basin/.test(t.water||''))))return null;
   return{lat,lon,name:t['name:de']||t.name,ele:num(t.ele),kind:'poi',typ,size,hgt:num(t.height)||TYP[typ][2],place:'',pop:0,wiki:!!(t.wikipedia||t.wikidata)};
 }
 const center=s=>[Math.round(s.lat*20)/20,Math.round(s.lon*20)/20];
 async function loadExtra(s){
-  const [la,lo]=center(s),k=`x1/${la}/${lo}/${s.R}`,e=await cget(k);if(e)return e;
+  const [la,lo]=center(s),k=`x2/${la}/${lo}/${s.R}`,e=await cget(k);if(e)return e;
   const A=r=>`(around:${Math.round(Math.min(r,s.R)+4500)},${la},${lo})`;
   return overpass(`[out:json][timeout:90];(
 node[place=village][name]${A(55e3)};
 node[place=hamlet][name]${A(16e3)};
 node[place~"^(suburb|quarter)$"][name]${A(14e3)};
+node[place~"^(neighbourhood|isolated_dwelling|farm)$"][name]${A(3e3)};
+nwr[tourism~"^(attraction|museum|zoo|theme_park)$"][name]${A(1e4)};
+nwr[man_made~"^(water_tower|chimney|mast|windmill|watermill)$"][name]${A(15e3)};
+node[railway~"^(station|halt)$"][name]${A(8e3)};
+nwr[aeroway=aerodrome][name]${A(25e3)};
+nwr[leisure=stadium][name]${A(1e4)};
+nwr[natural~"^(cliff|rock|stone|cave_entrance)$"][name]${A(5e3)};
 nwr[historic~"^(castle|ruins|monastery|fort|monument)$"][name]${A(25e3)};
 nwr[man_made~"^(tower|communications_tower|lighthouse|observatory)$"][name]${A(3e4)};
 nwr[tourism=alpine_hut][name]${A(2e4)};
@@ -371,17 +384,17 @@ function see(s,ds,p,lat,lon){
   const drawn=elevAngle(h,d,s.eye);
   let top=h+(p.kind==='ort'?12:p.kind==='poi'?p.hgt:p.kind==='pass'?4:0);if(p.kind==='peak'&&p.ele>h&&p.ele-h<200)top=p.ele;
   const a=elevAngle(top,d,s.eye)+.04,lim=d-Math.max(area?90:140,d*.012);
-  if(p.kind==='poi'&&lim<=0)return null;
-  const f=ray(s,az);for(let k=0;k<ds.length&&ds[k]<lim;k++)if(elevAngle(f(ds[k]),ds[k],s.eye)>a)return null;
-  return {d,az,h,drawn,lat,lon};
+  const f=ray(s,az),soft=area&&p.typ!=='lake'&&d<=25e3?a+80/d/RAD:a;let hid=0; // bis 80 m unter der Sichtlinie: knapp verdeckt
+  for(let k=0;k<ds.length&&ds[k]<lim;k++){const e=elevAngle(f(ds[k]),ds[k],s.eye);if(e>soft)return null;if(e>a)hid=Math.max(hid,(e-a)*RAD*d)}
+  return {d,az,h,drawn,lat,lon,hid};
 }
 const spread=p=>p.kind==='ort'?({city:900,town:600,village:250,suburb:300,quarter:200})[p.place]||80:p.typ==='lake'?p.size*.2:0;
 function probe(s,ds,p){
   let v=see(s,ds,p,p.lat,p.lon);const m=spread(p);
-  if(!v&&m){ // Ortschaften und Seen haben Ausdehnung: auch Randpunkte prüfen
-    const [d0]=distAz(s,p.lat,p.lon);if(d0>s.R||d0<m*1.5)return null;
+  if((!v||v.hid)&&m){ // Ortschaften und Seen haben Ausdehnung: auch Randpunkte prüfen
+    const [d0]=distAz(s,p.lat,p.lon);if(d0>s.R||d0<m*1.5)return v;
     const u0=p.typ==='lake'?height(mx(p.lon),my(p.lat),d0):0;
-    for(const [a,b] of [[1,0],[-1,0],[0,1],[0,-1]]){const w=see(s,ds,p,p.lat+a*m/111195,p.lon+b*m/111195/Math.cos(p.lat*RAD));if(w&&(p.typ!=='lake'||Math.abs(w.h-u0)<4))return w}
+    for(const [a,b] of [[1,0],[-1,0],[0,1],[0,-1]]){const w=see(s,ds,p,p.lat+a*m/111195,p.lon+b*m/111195/Math.cos(p.lat*RAD));if(w&&!w.hid&&(p.typ!=='lake'||Math.abs(w.h-u0)<4))return w}
   }
   return v;
 }
@@ -398,8 +411,9 @@ async function visible(s,list,my_){
     if(p.kind==='peak')sc=(sky?2:0)+(e-s.eye)/900+(p.wiki?.7:0)-d/4e4+Math.max(0,drawn)*.12;
     else if(p.kind==='pass')sc=3.7+(sky?1:0)+(p.wiki?.5:0)-d/2e4;
     else if(p.kind==='poi')sc=TYP[p.typ][1]+(p.wiki?1.2:0)+(p.typ==='lake'?Math.log10(p.size/500):0)-d/1.2e4;
-    else sc=(({city:6,town:4,village:2,suburb:1.2,quarter:.4,hamlet:.6})[p.place]||0)+Math.log10(p.pop+10)/2-d/2.5e4;
-    out.push({...p,lat:v.lat,lon:v.lon,d,az,ang:drawn,e,sc});
+    else sc=(({city:6,town:4,village:2.4,suburb:1.6,quarter:.8,hamlet:1.2,neighbourhood:.2,farm:.2,isolated_dwelling:.2})[p.place]||0)+Math.log10(p.pop+10)/2-d/2.5e4;
+    if(v.hid)sc-=1.2+v.hid/60;
+    out.push({...p,lat:v.lat,lon:v.lon,d,az,ang:drawn,e,sc,hid:v.hid});
   }
   return merge(out);
 }
@@ -421,32 +435,41 @@ function buildEnv(){ // geglättete Oberkante des Horizonts
 }
 const envAt=az=>{const i=Math.floor(az),f=az-i;return env[mod(i,360)]*(1-f)+env[mod(i+1,360)]*f};
 function layout(){
-  layFov=ppd();labels=[];const k=ppd(),slots=[],boxes=[],full=360*k,gap=[120,64,36,23,17][opt.nPeak-1],SEP=[140,85,48,22,0],marks=[],rest=[],dots=[],rest2=[];
-  g.font='600 14px '+FONT;
+  layFov=ppd();labels=[];const k=layFov,full=360*k,M=Math.max(1,Math.ceil(full/128));
   const near=(a,b)=>{const d=Math.abs(a-b)%full;return Math.min(d,full-d)};
+  // Raster, damit auch viele Namen schnell geprüft sind
+  const grid=()=>{const m=new Map();return{add(a,b,o){for(let i=Math.floor(a/128);i<=Math.floor(b/128);i++){const j=mod(i,M);m.has(j)?m.get(j).push(o):m.set(j,[o])}},
+    any(a,b,f){for(let i=Math.floor(a/128);i<=Math.floor(b/128);i++){const l=m.get(mod(i,M));if(l&&l.some(f))return true}return false}}};
+  const slots=grid(),marks=grid(),boxes=grid(),dots=grid(),lines=grid(),rest=[],rest2=[];
+  const gap=[120,64,36,23,17][opt.nPeak-1],SEP=[140,85,48,22,0];
+  g.font='600 14px '+FONT;
   for(const p of pois){
-    if(!show[p.kind])continue;const x=p.az*k;
+    if(!show[p.kind]||(p.hid&&!opt.near))continue;const x=p.az*k;
     if(p.kind==='peak'||p.kind==='pass'){
-      if(slots.some(s=>near(s,x)<gap)){rest.push(p);continue}slots.push(x);marks.push([x,p.ang*k]);
-      labels.push({p,top:envAt(p.az)});
-    }else{
-      // Name rechts, links, darüber oder darunter, wo gerade Platz ist
-      const w=g.measureText(p.name).width+6,y=-p.ang*k;let ok=null;const sep=SEP[(p.kind==='ort'?opt.nOrt:opt.nPoi)-1];
-      if(dots.some(q=>q[2]===p.kind&&near(q[0],x)<sep&&Math.abs(q[1]-y)<sep*.6)){rest2.push(p);continue}
-      for(const [dx,dy] of [[9,0],[-w-5,0],[-w/2,-15],[-w/2,15]]){const bx=x+dx,by=y+dy;
-        if(!boxes.some(b=>near(b.x+b.w/2,bx+w/2)<(b.w+w)/2+3&&Math.abs(b.y-by)<b.h+9)&&!dots.some(q=>near(q[0],bx+w/2)<w/2+4&&Math.abs(q[1]-by)<12)){ok=[dx,dy];break}}
-      if(!ok||boxes.some(b=>near(b.x+b.w/2,x)<b.w/2+5&&Math.abs(b.y-y)<12)){rest2.push(p);continue}
-      boxes.push({x:x+ok[0],y:y+ok[1],w,h:9});dots.push([x,y,p.kind]);labels.push({p,w,o:ok});
+      if(slots.any(x-gap,x+gap,s=>near(s,x)<gap)){rest.push(p);continue}slots.add(x,x,x);marks.add(x,x,[x,p.ang*k]);labels.push({p,top:envAt(p.az)});continue;
     }
+    const w=g.measureText(p.name).width+6,y=-p.ang*k,sep=SEP[(p.kind==='ort'?opt.nOrt:opt.nPoi)-1];
+    if(dots.any(x-sep-6,x+sep+6,q=>(q[2]===p.kind&&near(q[0],x)<sep&&Math.abs(q[1]-y)<sep*.6)||(near(q[0],x)<7&&Math.abs(q[1]-y)<7))
+      ||boxes.any(x-6,x+6,b=>near(b.x+b.w/2,x)<b.w/2+5&&Math.abs(b.y-y)<12)){rest2.push(p);continue}
+    // Name rechts oder links vom Punkt, sonst mit Führungslinie in einer freien Zeile darunter
+    let ok=null;
+    for(let c=0;c<11&&!ok;c++){const dx=c===0?9:c===1?-w-5:-w/2,dy=c<2?0:18*(c-1),bx=x+dx,by=y+dy,mid=bx+w/2;
+      if(boxes.any(bx-4,bx+w+4,b=>near(b.x+b.w/2,mid)<(b.w+w)/2+4&&Math.abs(b.y-by)<17))continue;
+      if(dots.any(bx-6,bx+w+6,q=>near(q[0],mid)<w/2+5&&Math.abs(q[1]-by)<12))continue;
+      if(lines.any(bx-3,bx+w+3,l=>near(l[0],mid)<w/2+3&&l[1]<by+9&&l[2]>by-9))continue;
+      if(dy&&boxes.any(x-3,x+3,b=>near(b.x+b.w/2,x)<b.w/2+3&&b.y>y&&b.y<by))continue;
+      ok=[dx,dy];
+    }
+    if(!ok){rest2.push(p);continue}
+    const bx=x+ok[0];boxes.add(bx,bx+w,{x:bx,y:y+ok[1],w});dots.add(x,x,[x,y,p.kind]);if(ok[1])lines.add(x,x,[x,y,y+ok[1]-9]);labels.push({p,w,o:ok});
   }
   if(!opt.mini)return;
-  for(const p of rest2){const x=p.az*k,y=-p.ang*k;if(dots.some(m=>near(m[0],x)<10&&Math.abs(m[1]-y)<10)||boxes.some(b=>near(b.x+b.w/2,x)<b.w/2+3&&Math.abs(b.y-y)<10))continue;dots.push([x,y]);labels.push({p,mini:1,w:0})}
-  // Übrige Gipfel und Pässe ohne Platz für den Namen: kleine Pfeilspitze, Name beim Antippen
-  for(const p of rest){const x=p.az*k,y=p.ang*k;if(marks.some(m=>near(m[0],x)<9&&Math.abs(m[1]-y)<12))continue;marks.push([x,y]);labels.push({p,mini:1})}
+  for(const p of rest2){const x=p.az*k,y=-p.ang*k;if(dots.any(x-10,x+10,m=>near(m[0],x)<10&&Math.abs(m[1]-y)<10)||boxes.any(x-3,x+3,b=>near(b.x+b.w/2,x)<b.w/2+3&&Math.abs(b.y-y)<10))continue;dots.add(x,x,[x,y]);labels.push({p,mini:1,w:0})}
+  for(const p of rest){const x=p.az*k,y=p.ang*k;if(marks.any(x-9,x+9,m=>near(m[0],x)<9&&Math.abs(m[1]-y)<12))continue;marks.add(x,x,[x,y]);labels.push({p,mini:1})}
 }
 function draw(){
   dirty=false;if(!S)return;
-  if(layFov!==ppd())layout();
+  if(layFov!==ppd()){const n=performance.now();if(layFov&&n-layT<220)dirty=true;else{layout();layT=performance.now()}}
   const k=ppd(),cx=W/2,cy=cam.on?H/2:H*.52,R=Math.hypot(W,H)/2+20,rr=view.roll*RAD;
   g.setTransform(DPR,0,0,DPR,0,0);if(cam.on)g.clearRect(0,0,W,H);
   g.save();g.translate(cx,cy);g.rotate(rr);
@@ -460,14 +483,16 @@ function draw(){
     g.fillStyle=sky;g.fillRect(-R,-R,2*R,2*R);
     if(ready){const yb=Y(BOT);if(yb<R){g.fillStyle='#5f7d49';g.fillRect(-R,yb-1,2*R,R-yb+1)}}
     g.imageSmoothingQuality='high';
-    const base=()=>{const cd=360/CH;for(let c=0;c<ready;c++)for(const o of [-360,0,360]){const x=(c*cd-view.az+o)*k;if(x>R||x+cd*k<-R)continue;g.drawImage(chunks[c],x,Y(TOP),cd*k+.7,(TOP-BOT)*k)}};
+    const blit=(c,x,y,w,h)=>{const u=c.width/w,v=c.height/h,x0=Math.max(0,Math.floor((-R-x)*u)),x1=Math.min(c.width,Math.ceil((R-x)*u)),y0=Math.max(0,Math.floor((-R-y)*v)),y1=Math.min(c.height,Math.ceil((R-y)*v));
+      if(x1>x0&&y1>y0)g.drawImage(c,x0,y0,x1-x0,y1-y0,x+x0/u,y+y0/v,(x1-x0)/u,(y1-y0)/v)};
+    const base=()=>{const cd=360/CH;for(let c=0;c<ready;c++)for(const o of [-360,0,360]){const x=(c*cd-view.az+o)*k;if(x>R||x+cd*k<-R)continue;blit(chunks[c],x,Y(TOP),cd*k+.7,(TOP-BOT)*k)}};
     const p=patch&&patch.c?patch:null;
     if(!p)base();else{
       let x=(wrap(p.azc-view.az)-p.w/2)*k,y=Y(p.top);const w=p.w*k,h=p.h*k;
       if(Math.abs(view.roll)<.01){x=(Math.round((x+cx)*DPR))/DPR-cx;y=(Math.round((y+cy)*DPR))/DPR-cy} // auf Gerätepixel einrasten
       // Grobes Rundbild nur außerhalb des scharfen Ausschnitts
       g.save();g.beginPath();g.rect(-R,-R,2*R,2*R);const y0=p.top>=horMax+1.4?-R:y;g.rect(x,y0,w,y+h-y0);g.clip('evenodd');base();g.restore();
-      g.drawImage(p.c,x,y,w,h);
+      blit(p.c,x,y,w,h);
     }
   }
   // Ortschaften
@@ -475,10 +500,11 @@ function draw(){
   const halo=(t,x,y,c)=>{g.strokeStyle='#fdfefee6';g.lineWidth=4;g.strokeText(t,x,y);g.fillStyle=c;g.fillText(t,x,y)};
   hits=[];const cR=Math.cos(rr),sR=Math.sin(rr),scr=(x,y)=>[cx+x*cR-y*sR,cy+x*sR+y*cR];
   for(const l of labels){const p=l.p;if(p.kind!=='ort'&&p.kind!=='poi')continue;const [x,y]=pos(p.az,p.ang);if(x<-R-160||x>R+160||Math.abs(y)>R)continue;
-    const col=p.kind==='ort'?'#14263a':p.typ==='lake'?'#0a4f9e':'#6a2c91',s=l.mini?2.5:3.5;
-    g.beginPath();p.kind==='ort'?g.rect(x-s,y-s,2*s,2*s):g.arc(x,y,s+.7,0,7);g.fillStyle=p.kind==='ort'?'#fff':col;g.strokeStyle=p.kind==='ort'?col:'#fff';g.lineWidth=l.mini?1.5:2;g.fill();g.stroke();
-    hits.push([...scr(x,y),p]);if(l.mini)continue;
-    g.font=(p.place==='city'||p.place==='town'?'600 14px ':p.kind==='poi'?'italic 500 13px ':'500 13px ')+FONT;halo(p.name,x+l.o[0],y+l.o[1],col);
+    const col=p.kind==='ort'?'#14263a':p.typ==='lake'?'#0a4f9e':'#6a2c91',s=l.mini?2.5:3.5;g.globalAlpha=p.hid?.78:1;
+    if(l.o&&l.o[1]){g.strokeStyle='#fdfefecc';g.lineWidth=2.5;g.beginPath();g.moveTo(x,y);g.lineTo(x,y+l.o[1]-7);g.stroke();g.strokeStyle=col;g.lineWidth=1;g.stroke()}
+    g.beginPath();p.kind==='ort'?g.rect(x-s,y-s,2*s,2*s):g.arc(x,y,s+.7,0,7);g.fillStyle=p.kind==='ort'?'#fff':col;g.strokeStyle=p.kind==='ort'?col:'#fff';g.lineWidth=l.mini?1.5:2;p.hid?0:g.fill();g.stroke();
+    hits.push([...scr(x,y),p]);if(l.mini){g.globalAlpha=1;continue}
+    g.font=(p.place==='city'||p.place==='town'?'600 14px ':p.kind==='poi'?'italic 500 13px ':'500 13px ')+FONT;halo(p.name,x+l.o[0],y+l.o[1],col);g.globalAlpha=1;
     hits.push([...scr(x+l.o[0]+l.w/2,y+l.o[1]),p]);
   }
   // Gipfel und Pässe: Führungslinie und schräge Schrift
@@ -535,8 +561,10 @@ async function camOn(){
 $('bCam').onclick=()=>cam.on?camOff():camOn();
 $('vid').addEventListener('resize',()=>{layFov=0;dirty=true});
 {const i=$('iCam'),o=()=>$('oCam').textContent=String(cam.fov).replace('.',',')+'°';i.value=cam.fov;o();i.oninput=()=>{cam.fov=+i.value;store.set('hz.cam',cam.fov);o();layFov=0;dirty=true}}
-function resize(){W=innerWidth;H=innerHeight;DPR=Math.min(devicePixelRatio||1,3,Math.sqrt(6.5e6/(W*H)));cv.width=W*DPR;cv.height=H*DPR;barH=$('bar').offsetHeight||60;$('msg').style.bottom=barH+30+'px';layFov=0;dirty=true}
+function resize(){W=cv.clientWidth||innerWidth;H=cv.clientHeight||innerHeight;DPR=Math.min(devicePixelRatio||1,3,Math.sqrt(6.5e6/(W*H)));cv.width=W*DPR;cv.height=H*DPR;barH=$('bar').offsetHeight||60;$('msg').style.bottom=barH+30+'px';layFov=0;dirty=true}
 addEventListener('resize',resize);
+for(const e of ['gesturestart','gesturechange','gestureend','dblclick'])document.addEventListener(e,x=>x.preventDefault(),{passive:false});
+document.addEventListener('touchmove',e=>{if(e.touches.length>1)e.preventDefault()},{passive:false});
 (function loop(){if(dirty)draw();requestAnimationFrame(loop)})();
 
 // ---------- Meldungen ----------
@@ -567,12 +595,18 @@ async function names(my_){
   if(job!==my_)return;rawAll=raw;const v=await visible(S,raw,my_);if(!v)return;
   pois=v;layFov=0;dirty=true;patch=null;extra(my_,v);
 }
-async function extra(my_,v){ // zweite Stufe: weitere Orte und POI
+let xt=0;
+async function extra(my_,v,n=0){ // zweite Stufe: weitere Orte und POI; bei Überlastung selbsttätig erneut
+  clearTimeout(xt);$('bMore').hidden=true;$('bMore').onclick=()=>{sheet(null);extra(my_,v)};
   status('Weitere Orte und POI werden geladen. Das Panorama ist bereits nutzbar.');
-  let raw;try{raw=await loadExtra(S)}catch(e){if(job===my_)note(`Weitere Orte und POI konnten nicht geladen werden (${e.message}). Gipfel und Pässe sind vollständig.`,'Erneut versuchen',()=>extra(my_,v));return}
+  let raw;try{raw=await loadExtra(S)}catch(e){if(job!==my_)return;
+    if(n<2){$('info').textContent=`Orte und POI: Server ausgelastet (${e.message}), neuer Versuch läuft in Kürze.`;note(`Der Server für Orte und POI ist ausgelastet (${e.message}). Die App versucht es in ${n?45:20} Sekunden selbst erneut.`,'Schließen');xt=setTimeout(()=>{if(job===my_)extra(my_,v,n+1)},n?45e3:2e4);return}
+    $('info').textContent=`Orte und POI konnten nicht geladen werden (${e.message}).`;$('bMore').hidden=false;
+    note(`Weitere Orte und POI konnten nicht geladen werden (${e.message}). Gipfel und Pässe sind vollständig.`,'Erneut versuchen',()=>extra(my_,v));return}
   if(job!==my_)return;rawAll=rawAll.concat(raw);const w=await visible(S,raw,my_);if(!w)return;
-  pois=merge(v.concat(w));picked=null;layFov=0;dirty=true;patch=null;const c=k=>pois.filter(p=>p.kind===k).length;
-  note(`Sichtbar: ${c('peak')} Gipfel, ${c('pass')} Pässe, ${c('ort')} Orte, ${c('poi')} POI. Weitere Namen erscheinen beim Heranzoomen, die Anzahl lässt sich unter „Anzeige“ einstellen.`+(S.bad?` ${S.bad} Höhenkacheln fehlen, das Panorama kann dort lückenhaft sein.`:''),'Schließen');
+  pois=merge(v.concat(w));picked=null;layFov=0;dirty=true;patch=null;const c=(k,h)=>pois.filter(p=>p.kind===k&&!p.hid===!h).length;
+  $('info').textContent=`Geladen: ${rawAll.filter(p=>p.kind==='ort').length} Orte, ${rawAll.filter(p=>p.kind==='poi').length} POI. Davon sichtbar: ${c('ort')} Orte, ${c('poi')} POI. Knapp verdeckt: ${c('ort',1)} Orte, ${c('poi',1)} POI.`;
+  note(`Sichtbar: ${c('peak')} Gipfel, ${c('pass')} Pässe, ${c('ort')} Orte, ${c('poi')} POI. Zusätzlich knapp verdeckt: ${c('ort',1)+c('poi',1)}. Die Anzahl der Namen lässt sich unter „Anzeige“ einstellen.`+(S.bad?` ${S.bad} Höhenkacheln fehlen, das Panorama kann dort lückenhaft sein.`:''),'Schließen');
 }
 const err=t=>$('err').textContent=t;
 $('f').onsubmit=e=>{e.preventDefault();const m=$('iPos').value.trim().match(/^(-?\d+(?:[.,]\d+)?)\s*°?\s*[,; ]\s*(-?\d+(?:[.,]\d+)?)\s*°?$/);
@@ -586,7 +620,7 @@ $('bGps').onclick=()=>{sensors(true);
     e=>err(e.code===1?'Der Standortzugriff wurde nicht erlaubt. Er setzt außerdem eine https-Adresse voraus. Sie können stattdessen Koordinaten eingeben.':'Der Standort konnte nicht ermittelt werden. Bitte geben Sie Koordinaten ein.'),{enableHighAccuracy:true,timeout:2e4,maximumAge:3e4})};
 $('bPos').onclick=()=>{job++;pjob++;pwin=null;$('busy').hidden=true;camOff();sheet(null);endGoal();status('');err('');$('start').hidden=false;$('bar').hidden=true};
 const saveOpt=()=>{store.set('hz.opt',opt);layFov=0;dirty=true};
-for(const [b,k] of [['cPeak','peak'],['cPass','pass'],['cOrt','ort'],['cPoi','poi'],['cMini','mini']]){$(b).checked=opt[k];$(b).onchange=e=>{opt[k]=e.target.checked;saveOpt()}}
+for(const [b,k] of [['cPeak','peak'],['cPass','pass'],['cOrt','ort'],['cPoi','poi'],['cMini','mini'],['cNear','near']]){$(b).checked=opt[k];$(b).onchange=e=>{opt[k]=e.target.checked;saveOpt()}}
 for(const k of ['nPeak','nOrt','nPoi']){const i=$(k),o=i.previousElementSibling.querySelector('span'),w=()=>o.textContent=['sehr wenige','wenige','mittel','viele','so viele wie möglich'][opt[k]-1];i.value=opt[k];w();i.oninput=()=>{opt[k]=+i.value;w();saveOpt()}}
 function sheet(id){for(const s of ['opt','find'])$(s).hidden=s!==id;$('bOpt').setAttribute('aria-expanded',id==='opt');$('goal').hidden=!goal||!!id}
 $('bOpt').onclick=()=>sheet($('opt').hidden?'opt':null);$('bOptX').onclick=()=>sheet(null);
@@ -599,7 +633,7 @@ const RICHT=['Nord','Nordost','Ost','Südost','Süd','Südwest','West','Nordwest
 function list(items,foot){
   const r=$('res');r.textContent='';
   for(const p of items){const b=document.createElement('button'),m=document.createElement('small'),[d,az]=distAz(S,p.lat,p.lon);b.type='button';b.textContent=p.name;
-    m.textContent=`${artOf(p)}${p.ele?', '+Math.round(p.ele)+' m':''} · ${fmtD(d)} · ${RICHT[Math.round(az/45)%8]}${pois.some(q=>same(q,p))?' · sichtbar':''}`;b.append(m);b.onclick=()=>setGoal(p);r.append(b)}
+    m.textContent=`${artOf(p)}${p.ele?', '+Math.round(p.ele)+' m':''} · ${fmtD(d)} · ${RICHT[Math.round(az/45)%8]}${pois.some(q=>!q.hid&&same(q,p))?' · sichtbar':''}`;b.append(m);b.onclick=()=>setGoal(p);r.append(b)}
   if(foot){const p=document.createElement('p');p.textContent=foot;r.append(p)}
 }
 const same=(a,b)=>a.name===b.name&&a.kind===b.kind&&Math.abs(a.lat-b.lat)<.012&&Math.abs(a.lon-b.lon)<.016;
@@ -630,10 +664,10 @@ $('ff').onsubmit=async e=>{e.preventDefault();const text=$('iQ').value.trim();if
   }catch(x){list([],`Die Suche ist fehlgeschlagen (${x.message}). Bitte versuchen Sie es später erneut.`)}finally{nomBusy=false}
 };
 function setGoal(p){
-  $('iQ').blur();const v=pois.find(q=>same(q,p)),[d,az]=distAz(S,p.lat,p.lon);
+  $('iQ').blur();const v=pois.find(q=>!q.hid&&same(q,p)),[d,az]=distAz(S,p.lat,p.lon);
   if(v)goal={...v,vis:true};else{
     const w=d<=S.R&&d>=60?probe(S,steps(S.R),p):null,h=d<=S.R?height(mx(p.lon),my(p.lat),d):NaN;
-    goal=w?{...p,...w,ang:w.drawn,vis:true}:{...p,d,az,ang:elevAngle(h===h?h:p.ele||S.eye,d,S.eye),vis:false};
+    goal=w&&!w.hid?{...p,...w,ang:w.drawn,vis:true}:{...p,d,az,ang:elevAngle(h===h?h:p.ele||S.eye,d,S.eye),vis:false};
   }
   goal.why=goal.vis?'':d<60?'Sie befinden sich bereits dort.':d>S.R?'Liegt außerhalb der eingestellten Sichtweite.':'Vom Gelände verdeckt. Der Ring zeigt die Richtung.';
   picked=null;status('');sheet(null);$('bFind').classList.add('on');
@@ -665,22 +699,34 @@ function guide(pos,rr,cx,cy){ // Pfeil am Bildrand, wenn das Ziel nicht im Bild 
 {const p=store.get('hz.pos');if(p)$('iPos').value=p[0].toFixed(5)+', '+p[1].toFixed(5)}
 
 // ---------- Bedienung ----------
-const ptr=new Map();let moved=0,pinch=0;
-const corr=store.get('hz.corr',{az:0,pitch:0});
+const ptr=new Map();let moved=0,pinch=0,multi=false,undo=null;
+// Neuer Schlüssel: Der alte Abgleich konnte durch Zoomgesten verfälscht sein
+const corr=store.get('hz.corr2',{az:0,pitch:0});
+const corrTxt=()=>$('oCorr').textContent=`${corr.az.toFixed(1).replace('.',',')}° seitlich, ${corr.pitch.toFixed(1).replace('.',',')}° in der Höhe`;
+$('bCorr').onclick=()=>{corr.az=corr.pitch=0;store.set('hz.corr2',corr);corrTxt();sens.off=null;if(sens.on)apply();dirty=true};corrTxt();
 function shift(dx,dy){const r=view.roll*RAD,x=dx*Math.cos(r)+dy*Math.sin(r),y=-dx*Math.sin(r)+dy*Math.cos(r),k=ppd();
-  if(sens.on){corr.az=wrap(corr.az-x/k);corr.pitch=clamp(corr.pitch+y/k,-30,30);store.set('hz.corr',corr);apply()}
+  if(sens.on){corr.az=wrap(corr.az-x/k);corr.pitch=clamp(corr.pitch+y/k,-30,30);apply()}
   else{view.az=mod(view.az-x/k,360);view.pitch=clamp(view.pitch+y/k,-45,60)}dirty=true}
-function zoom(f){if(cam.on){cam.zoom=clamp(cam.zoom/f,1,40);$('vid').style.transform=`scale(${cam.zoom})`}else view.fov=clamp(view.fov*f,.6,110);dirty=true}
-cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId);ptr.set(e.pointerId,[e.clientX,e.clientY]);if(ptr.size===1)moved=0;pinch=0};
+function zoom(f,x,y){if(cam.on){cam.zoom=clamp(cam.zoom/f,1,40);$('vid').style.transform=`scale(${cam.zoom})`}else{
+    const k0=ppd();view.fov=clamp(view.fov*f,.6,110);const k1=ppd();
+    // Ohne Kompass bleibt der Punkt unter den Fingern stehen, mit Kompass die Blickrichtung des Handys
+    if(!sens.on&&x!==undefined){view.az=mod(view.az+(x-W/2)*(1/k0-1/k1),360);view.pitch=clamp(view.pitch-(y-H*.52)*(1/k0-1/k1),-45,60)}
+  }dirty=true}
+cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId);ptr.set(e.pointerId,[e.clientX,e.clientY]);pinch=0;
+  if(ptr.size===1){moved=0;multi=false;undo=[corr.az,corr.pitch,view.az,view.pitch]}
+  else if(!multi){multi=true; // Zweiter Finger: Es ist eine Zoomgeste. Bis dahin entstandene Verschiebung zurücknehmen.
+    [corr.az,corr.pitch]=undo;if(sens.on)apply();else[view.az,view.pitch]=[undo[2],undo[3]];dirty=true}};
 cv.onpointermove=e=>{const o=ptr.get(e.pointerId);if(!o)return;const dx=e.clientX-o[0],dy=e.clientY-o[1];ptr.set(e.pointerId,[e.clientX,e.clientY]);moved+=Math.abs(dx)+Math.abs(dy);
-  if(ptr.size===2){const [a,b]=[...ptr.values()],d=Math.hypot(a[0]-b[0],a[1]-b[1]);if(pinch)zoom(pinch/d);pinch=d}else if(ptr.size===1&&moved>6)shift(dx,dy)};
-cv.onpointerup=e=>{if(ptr.size===1&&moved<=6)tap(e.clientX,e.clientY);ptr.delete(e.pointerId);if(ptr.size)moved=99;pinch=0};
-cv.onpointercancel=e=>{ptr.delete(e.pointerId);pinch=0};
-cv.addEventListener('wheel',e=>{e.preventDefault();zoom(Math.exp(e.deltaY*.0012))},{passive:false});
+  if(ptr.size===2){const [a,b]=[...ptr.values()],d=Math.hypot(a[0]-b[0],a[1]-b[1]);if(pinch&&d>0)zoom(pinch/d,(a[0]+b[0])/2,(a[1]+b[1])/2);pinch=d}
+  else if(!multi&&moved>8)shift(dx,dy)};
+const lift=e=>{if(!ptr.delete(e.pointerId))return;pinch=0;if(!ptr.size&&!multi&&sens.on&&moved>8){store.set('hz.corr2',corr);corrTxt()}};
+cv.onpointerup=e=>{const tp=ptr.size===1&&!multi&&moved<=8;lift(e);if(tp)tap(e.clientX,e.clientY)};
+cv.onpointercancel=lift;
+cv.addEventListener('wheel',e=>{e.preventDefault();zoom(Math.exp(e.deltaY*.0012),e.clientX,e.clientY)},{passive:false});
 cv.onkeydown=e=>{const k=ppd(),s=W/k/8,m={ArrowLeft:[s*k,0],ArrowRight:[-s*k,0],ArrowUp:[0,s*k/2],ArrowDown:[0,-s*k/2]}[e.key];if(m){e.preventDefault();shift(...m)}else if(e.key==='+')zoom(.8);else if(e.key==='-')zoom(1.25)};
 function tap(x,y){let b=null,bd=32;for(const [a,c,p] of hits){const d=Math.hypot(a-x,c-y);if(d<bd){bd=d;b=p}}picked=b;dirty=true;
   if(!b)return;const T=b.typ?TYP[b.typ][0]:{peak:'Gipfel',pass:'Pass',ort:'Ortschaft'}[b.kind];
-  note(`${b.name} · ${T}, ${b.e} m · ${fmtD(b.d)} entfernt · Richtung ${Math.round(b.az)}°`,'Schließen',()=>{picked=null;dirty=true})}
+  note(`${b.name} · ${T}, ${b.e} m · ${fmtD(b.d)} entfernt · Richtung ${Math.round(b.az)}°${b.hid?' · vom Gelände knapp verdeckt':''}`,'Schließen',()=>{picked=null;dirty=true})}
 
 // ---------- Lagesensoren ----------
 // Missweisung 2027 (WMM2025) in Zehntelgrad: 35..70° N, -10..30° O, Schrittweite 5°
@@ -697,15 +743,20 @@ function orient(e){
   // Blickrichtung = Rückseite des Geräts
   const E=-(ca*sg+cg*sa*sb),N=-(sa*sg-ca*cg*sb),U=-cb*cg;
   let az=Math.atan2(E,N)/RAD;const pitch=Math.asin(clamp(U,-1,1))/RAD;
-  if(ios){ // iOS: alpha hat keinen festen Nordbezug, daher laufend am Kompass ausrichten
-    if(e.webkitCompassHeading<0)return;
-    const flat=cb>.35,ref=flat?Math.atan2(-cb*sa,ca*cb)/RAD:az,o=wrap(e.webkitCompassHeading-ref);
-    sens.off=sens.off==null?o:wrap(sens.off+wrap(o-sens.off)*(flat?.05:.01));az+=sens.off;
+  if(ios){ // iOS: alpha hat keinen festen Nordbezug, daher am Kompass ausrichten
+    if(e.webkitCompassHeading<0||(e.webkitCompassAccuracy<0&&sens.off!=null))return;
+    // Der Kompasswert folgt der Geräteoberkante. Bei senkrecht gehaltenem Gerät kann er um 180° umschlagen und wird dann nur vorsichtig genutzt.
+    const flat=cb>.35,ref=flat?Math.atan2(-cb*sa,ca*cb)/RAD:az;let o=wrap(e.webkitCompassHeading-ref);
+    if(sens.off==null||(sens.prov&&flat)){sens.off=o;sens.prov=!flat}
+    else{let q=wrap(o-sens.off);if(!flat&&Math.abs(q)>90)q=wrap(q+180);if(flat||Math.abs(q)<40)sens.off=wrap(sens.off+q*(flat?.04:.004))}
+    az+=sens.off;
   }
   const so=(screen.orientation&&screen.orientation.angle)??window.orientation??0;
   const lvl=Math.hypot(cb*sg,sb),roll=lvl>.2?wrap(Math.atan2(-cb*sg,sb)/RAD-so):sens.roll;
   az+=S?decl(S.lat,S.lon):0;
-  const w=sens.has?.18:1;sens.az=mod(sens.az+wrap(az-sens.az)*w,360);sens.pitch+=(pitch-sens.pitch)*w;sens.roll=wrap(sens.roll+wrap(roll-sens.roll)*w);
+  // Kleine Zitterbewegungen glätten, echte Drehungen sofort übernehmen; der Maßstab richtet sich nach dem Bildausschnitt
+  const vw=W/ppd(),da=wrap(az-sens.az),dp=pitch-sens.pitch,w=sens.has?clamp(.07+Math.hypot(da,dp)/vw*1.5,.07,.6):1;
+  sens.az=mod(sens.az+da*w,360);sens.pitch+=dp*w;sens.roll=wrap(sens.roll+wrap(roll-sens.roll)*(sens.has?.15:1));sens.t=Date.now();
   sens.has=true;if(sens.on)apply();
 }
 function apply(){if(!sens.has)return;view.az=mod(sens.az+corr.az,360);view.pitch=clamp(sens.pitch+corr.pitch,-80,80);view.roll=sens.roll;dirty=true}
@@ -713,9 +764,11 @@ async function sensors(quiet){
   try{if(window.DeviceOrientationEvent&&DeviceOrientationEvent.requestPermission&&await DeviceOrientationEvent.requestPermission()!=='granted')throw 0}
   catch{if(!quiet)note('Der Zugriff auf die Bewegungssensoren wurde nicht erlaubt. Sie können das Panorama mit dem Finger drehen.','Schließen');return}
   addEventListener('deviceorientationabsolute',orient);addEventListener('deviceorientation',orient);
-  sens.on=true;sens.has=false;sens.off=null;setBtn();
+  sens.on=true;sens.has=false;sens.off=null;sens.prov=false;sens.t=Date.now();setBtn();
   setTimeout(()=>{if(sens.on&&!sens.has){stop();if(!quiet)note('Dieses Gerät liefert keine Kompassdaten. Auf dem Smartphone ist dafür eine https-Adresse nötig. Sie können das Panorama mit dem Finger drehen.','Schließen')}},2500);
 }
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){sens.off=null;sens.prov=false;sens.has=false;sens.t=Date.now()}}); // iOS vergibt danach einen neuen Bezug
+setInterval(()=>{if(sens.on&&!document.hidden&&Date.now()-sens.t>3000){sens.t=Date.now();for(const n of ['deviceorientationabsolute','deviceorientation']){removeEventListener(n,orient);addEventListener(n,orient)}}},1000);
 function stop(){sens.on=false;removeEventListener('deviceorientationabsolute',orient);removeEventListener('deviceorientation',orient);view.roll=0;setBtn();dirty=true}
 function setBtn(){$('bSens').classList.toggle('on',sens.on);$('bSens').setAttribute('aria-pressed',sens.on)}
 $('bSens').onclick=async()=>{if(sens.on)return stop();await sensors(false);
